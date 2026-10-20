@@ -167,7 +167,7 @@ contract BridgedStandardERC20 is ERC20PermitUpgradeable, IBridgedStandardToken, 
     /// @param _to The account that will receive the created tokens.
     /// @param _amount The amount that will be created.
     /// @notice Should be called by bridge after depositing tokens from L1.
-    function bridgeMint(address _to, uint256 _amount) external override onlyNTV {
+    function bridgeMint(address _to, uint256 _amount) external virtual override onlyNTV {
         _mint(_to, _amount);
         emit BridgeMint(_to, _amount);
     }

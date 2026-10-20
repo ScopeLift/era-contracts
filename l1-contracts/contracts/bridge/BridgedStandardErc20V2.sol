@@ -8,7 +8,7 @@ import {IL1ZkToken} from "./interfaces/IL1ZkToken.sol";
 /// @title BridgedStandardErc20V2
 /// @author [ScopeLift](https://scopelift.co)
 /// @custom:security-contact security@zksync.io
-/// @notice Converts legacy bridged ZK balances into L1 governance tokens.
+/// @notice Converts legacy bridged ZK balances and new bridge mints into L1 governance tokens.
 /// @dev Upgrade the existing beacon to this implementation after granting the bridged-ZK proxy the
 /// L1 token's minter role. Immutable configuration adds no proxy storage. Other proxies using the
 /// beacon retain legacy minting behavior. The constructor requires matching token decimals. Delegations do
@@ -33,7 +33,7 @@ contract BridgedStandardErc20V2 is BridgedStandardERC20 {
     /// @notice Thrown when migration is called through a proxy other than bridged ZK.
     error BridgedStandardErc20V2__NotBridgedZkToken();
 
-    /// @notice The only proxy whose legacy balances can migrate.
+    /// @notice The only proxy whose balances and bridge mints can migrate.
     address public immutable BRIDGED_ZK_TOKEN;
 
     /// @notice The governance token minted one-for-one in exchange for legacy ZK.
@@ -55,6 +55,20 @@ contract BridgedStandardErc20V2 is BridgedStandardERC20 {
         }
         BRIDGED_ZK_TOKEN = _bridgedZkToken;
         L1_ZK_TOKEN = _l1ZkToken;
+    }
+
+    /// @notice Mints L1 governance tokens for ZK withdrawals or recovery, and legacy tokens for
+    /// every other asset. Only the native token vault may call this method.
+    /// @param _to The recipient of the minted tokens.
+    /// @param _amount The number of tokens to mint in raw units.
+    /// @dev For ZK, BridgeMint records an L1 governance mint without increasing legacy supply.
+    function bridgeMint(address _to, uint256 _amount) external override onlyNTV {
+        if (address(this) == BRIDGED_ZK_TOKEN) {
+            L1_ZK_TOKEN.mint(_to, _amount);
+        } else {
+            _mint(_to, _amount);
+        }
+        emit BridgeMint(_to, _amount);
     }
 
     /// @notice Burns the caller's legacy ZK and mints the same amount of L1 governance tokens
