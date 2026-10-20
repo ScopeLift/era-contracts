@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {BridgedStandardERC20} from "./BridgedStandardERC20.sol";
+import {IL1ZkToken} from "./interfaces/IL1ZkToken.sol";
+
+/// @title BridgedStandardErc20Migration
+/// @author [ScopeLift](https://scopelift.co)
+/// @custom:security-contact security@zksync.io
+/// @notice Converts legacy bridged ZK balances into L1 governance tokens.
+/// @dev Upgrade the existing beacon to this implementation after granting the bridged-ZK proxy the
+/// L1 token's minter role. Immutable configuration adds no proxy storage. Other proxies using the
+/// beacon retain legacy minting behavior. Both tokens must use the same decimals. Delegations do
+/// not transfer; holders must delegate on L1. Legacy bridge burns remain unchanged.
+contract BridgedStandardErc20Migration is BridgedStandardERC20 {
+    /// @notice Emitted when a holder exchanges legacy ZK for L1 governance tokens.
+    /// @param account The holder whose legacy tokens were burned and governance tokens minted.
+    /// @param amount The number of tokens exchanged in raw units.
+    event BalanceMigrated(address indexed account, uint256 amount);
+
+    /// @notice Thrown when the bridged-ZK proxy address is zero.
+    error BridgedStandardErc20Migration__InvalidBridgedZkToken();
+
+    /// @notice Thrown when the L1 token has no code or is the legacy proxy itself.
+    error BridgedStandardErc20Migration__InvalidL1ZkToken();
+
+    /// @notice Thrown when migration is called through a proxy other than bridged ZK.
+    error BridgedStandardErc20Migration__NotBridgedZkToken();
+
+    /// @notice The only proxy whose legacy balances can migrate.
+    address public immutable BRIDGED_ZK_TOKEN;
+
+    /// @notice The governance token minted one-for-one in exchange for legacy ZK.
+    IL1ZkToken public immutable L1_ZK_TOKEN;
+
+    /// @param _bridgedZkToken The existing bridged-ZK proxy address.
+    /// @param _l1ZkToken The deployed L1 governance token address.
+    constructor(address _bridgedZkToken, IL1ZkToken _l1ZkToken) {
+        if (_bridgedZkToken == address(0)) {
+            revert BridgedStandardErc20Migration__InvalidBridgedZkToken();
+        }
+        if (address(_l1ZkToken).code.length == 0 || address(_l1ZkToken) == _bridgedZkToken) {
+            revert BridgedStandardErc20Migration__InvalidL1ZkToken();
+        }
+        BRIDGED_ZK_TOKEN = _bridgedZkToken;
+        L1_ZK_TOKEN = _l1ZkToken;
+    }
+
+    /// @notice Burns the caller's legacy ZK and mints the same amount of L1 governance tokens
+    /// to the caller. Holders may migrate all or part of their balance without an approval.
+    /// @param _amount The number of legacy tokens to migrate in raw units.
+    /// @dev A failed governance mint reverts the burn atomically. Zero amounts are permitted,
+    /// consistent with ERC20 minting and burning.
+    function migrateBalance(uint256 _amount) external {
+        _revertIfNotBridgedZkToken();
+        _burn(msg.sender, _amount);
+        L1_ZK_TOKEN.mint(msg.sender, _amount);
+        emit BalanceMigrated(msg.sender, _amount);
+    }
+
+    /// @notice Rejects migration outside the configured bridged-ZK proxy.
+    function _revertIfNotBridgedZkToken() internal view {
+        if (address(this) != BRIDGED_ZK_TOKEN) {
+            revert BridgedStandardErc20Migration__NotBridgedZkToken();
+        }
+    }
+}
