@@ -4,20 +4,22 @@ pragma solidity 0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
+import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
-import {MockL1ZkToken} from "./mocks/MockL1ZkToken.sol";
 
 contract BridgedStandardErc20MigrationTest is Test {
     event BalanceMigrated(address indexed account, uint256 amount);
+
+    error BridgedStandardErc20MigrationTest__EmptyL1ZkTokenRuntime();
 
     uint256 internal constant INITIAL_BALANCE = 1_000_000 ether;
     address internal holder = address(0x1234);
     BridgedStandardErc20Migration internal token;
     BridgedStandardErc20Migration internal otherToken;
-    MockL1ZkToken internal governanceToken;
+    IL1ZkToken internal governanceToken;
 
     function setUp() public virtual {
         UpgradeableBeacon _beacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
@@ -32,7 +34,16 @@ contract BridgedStandardErc20MigrationTest is Test {
         otherToken.bridgeMint(holder, INITIAL_BALANCE);
         vm.prank(holder);
         token.approve(address(0x9999), 42);
-        governanceToken = new MockL1ZkToken();
+        string memory _runtimePath = "test/fixtures/L1ZkToken.runtime.hex";
+        string memory _runtimeHex = vm.readLine(_runtimePath);
+        vm.closeFile(_runtimePath);
+        if (bytes(_runtimeHex).length == 0) {
+            revert BridgedStandardErc20MigrationTest__EmptyL1ZkTokenRuntime();
+        }
+        governanceToken = IL1ZkToken(makeAddr("L1ZkToken"));
+        vm.etch(address(governanceToken), vm.parseBytes(_runtimeHex));
+        governanceToken.initialize(address(this), address(this), 0);
+        governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(token));
         _beacon.upgradeTo(address(new BridgedStandardErc20Migration(address(token), governanceToken)));
     }
 }
@@ -85,12 +96,11 @@ contract MigrateBalance is BridgedStandardErc20MigrationTest {
         assertEq(token.totalSupply(), INITIAL_BALANCE - _amount);
     }
 
-    function testFuzz_RequestsAnEqualGovernanceMintToTheCaller(uint256 _amount) public {
+    function testFuzz_MintsAnEqualGovernanceBalanceToTheCaller(uint256 _amount) public {
         _amount = _bound(_amount, 0, INITIAL_BALANCE);
         vm.prank(holder);
         token.migrateBalance(_amount);
-        assertEq(governanceToken.lastParam__mint_to(), holder);
-        assertEq(governanceToken.lastParam__mint_amount(), _amount);
+        assertEq(governanceToken.balanceOf(holder), _amount);
     }
 
     function testFuzz_EmitsABalanceMigratedEvent(uint256 _amount) public {
@@ -114,8 +124,16 @@ contract MigrateBalance is BridgedStandardErc20MigrationTest {
     }
 
     function test_RevertIf_TheGovernanceMintFails() public {
-        governanceToken.__set_mint_reverts(true);
-        vm.expectRevert(MockL1ZkToken.MockL1ZkToken__MintFailed.selector);
+        bytes32 _minterRole = governanceToken.MINTER_ROLE();
+        governanceToken.revokeRole(_minterRole, address(token));
+        vm.expectRevert(
+            abi.encodePacked(
+                "AccessControl: account ",
+                Strings.toHexString(uint160(address(token)), 20),
+                " is missing role ",
+                Strings.toHexString(uint256(_minterRole), 32)
+            )
+        );
         vm.prank(holder);
         token.migrateBalance(INITIAL_BALANCE);
         assertEq(token.balanceOf(holder), INITIAL_BALANCE);
