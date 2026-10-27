@@ -6,18 +6,18 @@ import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.s
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 
-contract BridgedStandardErc20MigrationTest is Test {
+contract BridgedStandardErc20V2Test is Test {
     event BalanceMigrated(address indexed account, uint256 amount);
 
-    error BridgedStandardErc20MigrationTest__EmptyL1ZkTokenRuntime();
+    error BridgedStandardErc20V2Test__EmptyL1ZkTokenRuntime();
 
     UpgradeableBeacon internal beacon;
-    BridgedStandardErc20Migration internal token;
-    BridgedStandardErc20Migration internal otherToken;
+    BridgedStandardErc20V2 internal token;
+    BridgedStandardErc20V2 internal otherToken;
     IL1ZkToken internal governanceToken;
 
     function setUp() public virtual {
@@ -28,8 +28,8 @@ contract BridgedStandardErc20MigrationTest is Test {
             abi.encode("ZK"),
             abi.encode(uint8(18))
         );
-        token = BridgedStandardErc20Migration(address(new BeaconProxy(address(beacon), "")));
-        otherToken = BridgedStandardErc20Migration(address(new BeaconProxy(address(beacon), "")));
+        token = BridgedStandardErc20V2(address(new BeaconProxy(address(beacon), "")));
+        otherToken = BridgedStandardErc20V2(address(new BeaconProxy(address(beacon), "")));
         // Metadata decoding calls back into the proxy, so initialize after proxy construction.
         token.bridgeInitialize(bytes32(uint256(1)), address(0x5678), _data);
         otherToken.bridgeInitialize(bytes32(uint256(2)), address(0x6789), _data);
@@ -37,7 +37,7 @@ contract BridgedStandardErc20MigrationTest is Test {
         string memory _runtimeHex = vm.readLine(_runtimePath);
         vm.closeFile(_runtimePath);
         if (bytes(_runtimeHex).length == 0) {
-            revert BridgedStandardErc20MigrationTest__EmptyL1ZkTokenRuntime();
+            revert BridgedStandardErc20V2Test__EmptyL1ZkTokenRuntime();
         }
         governanceToken = IL1ZkToken(makeAddr("L1ZkToken"));
         vm.etch(address(governanceToken), vm.parseBytes(_runtimeHex));
@@ -49,16 +49,16 @@ contract BridgedStandardErc20MigrationTest is Test {
         vm.assume(_account != address(0));
     }
 
-    function _upgradeBeaconToMigrationImplementation() internal {
-        beacon.upgradeTo(address(new BridgedStandardErc20Migration(address(token), governanceToken)));
+    function _upgradeBeaconToV2Implementation() internal {
+        beacon.upgradeTo(address(new BridgedStandardErc20V2(address(token), governanceToken)));
     }
 }
 
-contract Constructor is BridgedStandardErc20MigrationTest {
+contract Constructor is BridgedStandardErc20V2Test {
     function testFuzz_PreservesTheLegacyBalanceAcrossTheUpgrade(address _holder, uint256 _balance) public {
         _assumeNonZeroTokenAccount(_holder);
         token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToMigrationImplementation();
+        _upgradeBeaconToV2Implementation();
         assertEq(token.balanceOf(_holder), _balance);
     }
 
@@ -71,17 +71,14 @@ contract Constructor is BridgedStandardErc20MigrationTest {
         _assumeNonZeroTokenAccount(_spender);
         vm.prank(_holder);
         token.approve(_spender, _allowance);
-        _upgradeBeaconToMigrationImplementation();
+        _upgradeBeaconToV2Implementation();
         assertEq(token.allowance(_holder, _spender), _allowance);
     }
 
     function testFuzz_ConfiguresTheBridgedZkProxy(address _bridgedZkToken) public {
         _assumeNonZeroTokenAccount(_bridgedZkToken);
         vm.assume(_bridgedZkToken != address(governanceToken));
-        BridgedStandardErc20Migration _implementation = new BridgedStandardErc20Migration(
-            _bridgedZkToken,
-            governanceToken
-        );
+        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(_bridgedZkToken, governanceToken);
         assertEq(_implementation.BRIDGED_ZK_TOKEN(), _bridgedZkToken);
     }
 
@@ -91,7 +88,7 @@ contract Constructor is BridgedStandardErc20MigrationTest {
         vm.assume(_governanceToken != address(vm));
         vm.assume(_governanceToken.code.length == 0);
         vm.etch(_governanceToken, address(governanceToken).code);
-        BridgedStandardErc20Migration _implementation = new BridgedStandardErc20Migration(
+        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(
             address(token),
             IL1ZkToken(_governanceToken)
         );
@@ -99,35 +96,35 @@ contract Constructor is BridgedStandardErc20MigrationTest {
     }
 
     function test_RevertIf_TheBridgedZkProxyIsZero() public {
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__InvalidBridgedZkToken.selector);
-        new BridgedStandardErc20Migration(address(0), governanceToken);
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidBridgedZkToken.selector);
+        new BridgedStandardErc20V2(address(0), governanceToken);
     }
 
     function test_RevertIf_TheGovernanceTokenIsZero() public {
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20Migration(address(token), IL1ZkToken(address(0)));
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
+        new BridgedStandardErc20V2(address(token), IL1ZkToken(address(0)));
     }
 
     function testFuzz_RevertIf_TheGovernanceTokenHasNoCode(address _governanceToken) public {
         _assumeNonZeroTokenAccount(_governanceToken);
         vm.assume(_governanceToken.code.length == 0);
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20Migration(address(token), IL1ZkToken(_governanceToken));
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
+        new BridgedStandardErc20V2(address(token), IL1ZkToken(_governanceToken));
     }
 
     function test_RevertIf_TheGovernanceTokenIsTheLegacyProxy() public {
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20Migration(address(token), IL1ZkToken(address(token)));
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
+        new BridgedStandardErc20V2(address(token), IL1ZkToken(address(token)));
     }
 }
 
-contract MigrateBalance is BridgedStandardErc20MigrationTest {
+contract MigrateBalance is BridgedStandardErc20V2Test {
     // The etched L1ZkToken fixture caps supply at 21 billion tokens.
     uint256 internal constant GOVERNANCE_TOKEN_MAX_SUPPLY = 21_000_000_000 ether;
 
     function setUp() public override {
         super.setUp();
-        _upgradeBeaconToMigrationImplementation();
+        _upgradeBeaconToV2Implementation();
     }
 
     function testFuzz_BurnsTheRequestedLegacyBalance(address _holder, uint256 _balance, uint256 _amount) public {
@@ -256,7 +253,7 @@ contract MigrateBalance is BridgedStandardErc20MigrationTest {
     function testFuzz_RevertIf_TheProxyIsNotBridgedZk(address _holder, uint256 _amount) public {
         _assumeNonZeroTokenAccount(_holder);
         otherToken.bridgeMint(_holder, _amount);
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__NotBridgedZkToken.selector);
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__NotBridgedZkToken.selector);
         vm.prank(_holder);
         otherToken.migrateBalance(_amount);
     }

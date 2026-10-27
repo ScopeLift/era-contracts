@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 import {BridgedStandardERC20} from "./BridgedStandardERC20.sol";
 import {IL1ZkToken} from "./interfaces/IL1ZkToken.sol";
 
-/// @title BridgedStandardErc20Migration
+/// @title BridgedStandardErc20V2
 /// @author [ScopeLift](https://scopelift.co)
 /// @custom:security-contact security@zksync.io
 /// @notice Converts legacy bridged ZK balances into L1 governance tokens.
@@ -12,20 +12,20 @@ import {IL1ZkToken} from "./interfaces/IL1ZkToken.sol";
 /// L1 token's minter role. Immutable configuration adds no proxy storage. Other proxies using the
 /// beacon retain legacy minting behavior. Both tokens must use the same decimals. Delegations do
 /// not transfer; holders must delegate on L1. Legacy bridge burns remain unchanged.
-contract BridgedStandardErc20Migration is BridgedStandardERC20 {
+contract BridgedStandardErc20V2 is BridgedStandardERC20 {
     /// @notice Emitted when a holder exchanges legacy ZK for L1 governance tokens.
     /// @param account The holder whose legacy tokens were burned and governance tokens minted.
     /// @param amount The number of tokens exchanged in raw units.
     event BalanceMigrated(address indexed account, uint256 amount);
 
     /// @notice Thrown when the bridged-ZK proxy address is zero.
-    error BridgedStandardErc20Migration__InvalidBridgedZkToken();
+    error BridgedStandardErc20V2__InvalidBridgedZkToken();
 
     /// @notice Thrown when the L1 token has no code or is the legacy proxy itself.
-    error BridgedStandardErc20Migration__InvalidL1ZkToken();
+    error BridgedStandardErc20V2__InvalidL1ZkToken();
 
     /// @notice Thrown when migration is called through a proxy other than bridged ZK.
-    error BridgedStandardErc20Migration__NotBridgedZkToken();
+    error BridgedStandardErc20V2__NotBridgedZkToken();
 
     /// @notice The only proxy whose legacy balances can migrate.
     address public immutable BRIDGED_ZK_TOKEN;
@@ -37,10 +37,10 @@ contract BridgedStandardErc20Migration is BridgedStandardERC20 {
     /// @param _l1ZkToken The deployed L1 governance token address.
     constructor(address _bridgedZkToken, IL1ZkToken _l1ZkToken) {
         if (_bridgedZkToken == address(0)) {
-            revert BridgedStandardErc20Migration__InvalidBridgedZkToken();
+            revert BridgedStandardErc20V2__InvalidBridgedZkToken();
         }
         if (address(_l1ZkToken).code.length == 0 || address(_l1ZkToken) == _bridgedZkToken) {
-            revert BridgedStandardErc20Migration__InvalidL1ZkToken();
+            revert BridgedStandardErc20V2__InvalidL1ZkToken();
         }
         BRIDGED_ZK_TOKEN = _bridgedZkToken;
         L1_ZK_TOKEN = _l1ZkToken;
@@ -61,7 +61,7 @@ contract BridgedStandardErc20Migration is BridgedStandardERC20 {
     /// @notice Rejects migration outside the configured bridged-ZK proxy.
     function _revertIfNotBridgedZkToken() internal view {
         if (address(this) != BRIDGED_ZK_TOKEN) {
-            revert BridgedStandardErc20Migration__NotBridgedZkToken();
+            revert BridgedStandardErc20V2__NotBridgedZkToken();
         }
     }
 }
