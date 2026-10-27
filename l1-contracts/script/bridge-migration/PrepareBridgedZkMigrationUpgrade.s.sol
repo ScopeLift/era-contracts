@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {IAccessControl} from "@openzeppelin/contracts-v4/access/IAccessControl.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
+import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
+import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+
+abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
+    address public roleGrantTarget;
+    bytes public roleGrantCalldata;
+    bytes32 public roleGrantAdminRole;
+    address public beaconUpgradeTarget;
+    bytes public beaconUpgradeCalldata;
+    address public beaconOwner;
+    bytes32 public implementationCodeHash;
+
+    function run() public virtual override {
+        _validateTestOnlyExecution();
+        DeploymentParams memory _params = _getDeploymentParams();
+        _validateDeploymentParams(_params);
+        BridgedStandardErc20Migration _implementation = _getImplementation();
+        _validateImplementation(_params, _implementation);
+        _validateImplementationBytecode(_params, _implementation);
+        _logDeploymentParams(_params);
+        implementationCodeHash = address(_implementation).codehash;
+        _log(string.concat("New migration implementation: ", vm.toString(address(_implementation))));
+        _log(string.concat("Validated implementation code hash: ", vm.toString(implementationCodeHash)));
+
+        bytes32 _minterRole = _params.l1ZkToken.MINTER_ROLE();
+        roleGrantTarget = address(_params.l1ZkToken);
+        roleGrantCalldata = abi.encodeCall(IAccessControl.grantRole, (_minterRole, address(_params.bridgedZkToken)));
+        roleGrantAdminRole = _params.l1ZkToken.getRoleAdmin(_minterRole);
+        beaconUpgradeTarget = address(_params.beacon);
+        beaconUpgradeCalldata = abi.encodeCall(UpgradeableBeacon.upgradeTo, (address(_implementation)));
+        beaconOwner = _params.beacon.owner();
+
+        // These are governance payloads, not deployer transactions. No broadcast is opened.
+        _log("[1/2] Grant the bridged ZK proxy the L1 token's minter role before activating migration");
+        _log(string.concat("  Required sender role: ", vm.toString(roleGrantAdminRole)));
+        _log(string.concat("  Target: ", vm.toString(roleGrantTarget)));
+        _log(string.concat("  Calldata: ", vm.toString(roleGrantCalldata)));
+        _log("[2/2] Upgrade the shared beacon through its owner's governance process");
+        _log(string.concat("  Required sender: ", vm.toString(beaconOwner)));
+        _log(string.concat("  Target: ", vm.toString(beaconUpgradeTarget)));
+        _log(string.concat("  Calldata: ", vm.toString(beaconUpgradeCalldata)));
+        _log("Both calls have zero ETH value. No initializer or metadata reinitializer is needed.");
+    }
+
+    function _getImplementation() internal view virtual returns (BridgedStandardErc20Migration);
+
+    function _validateImplementationBytecode(
+        DeploymentParams memory _params,
+        BridgedStandardErc20Migration _implementation
+    ) internal {
+        // Simulation-only reference: never broadcast this deployment or include it in governance calldata.
+        // Comparing runtime code also rejects proxies that forward the correct immutable getters.
+        BridgedStandardErc20Migration _reference =
+            new BridgedStandardErc20Migration(address(_params.bridgedZkToken), _params.l1ZkToken);
+        if (address(_implementation).codehash != address(_reference).codehash) {
+            revert(
+                "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "
+                "use the direct implementation deployed with this checkout and compiler settings"
+            );
+        }
+    }
+}

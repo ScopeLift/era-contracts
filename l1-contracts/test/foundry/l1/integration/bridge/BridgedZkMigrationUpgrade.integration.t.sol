@@ -1,0 +1,408 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
+import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
+import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
+import {
+    TransparentUpgradeableProxy
+} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
+import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
+import {DeployBridgedZkMigration} from "script/bridge-migration/DeployBridgedZkMigration.s.sol";
+import {DeployBridgedZkMigrationMainnet} from "script/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
+import {DeployBridgedZkMigrationSepolia} from "script/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
+import {PrepareBridgedZkMigrationUpgrade} from "script/bridge-migration/PrepareBridgedZkMigrationUpgrade.s.sol";
+import {
+    PrepareBridgedZkMigrationUpgradeMainnet
+} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
+import {
+    PrepareBridgedZkMigrationUpgradeSepolia
+} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
+
+// Test-only creation code installs the checked-in runtime as an ordinary CREATE deployment.
+// This does not exercise the token's original constructor; replace it with the actual L1ZkToken
+// implementation deployment when that source is available to this project.
+contract L1ZkTokenRuntimeDeployment {
+    constructor(bytes memory _runtime) {
+        assembly ("memory-safe") {
+            return(add(_runtime, 0x20), mload(_runtime))
+        }
+    }
+}
+
+abstract contract BridgedZkMigrationUpgradeTest is Test {
+    struct SystemUnderTest {
+        BridgedStandardErc20Migration bridgedToken;
+        IL1ZkToken governanceToken;
+        UpgradeableBeacon beacon;
+        BridgedStandardErc20Migration implementation;
+        PrepareBridgedZkMigrationUpgrade upgrade;
+        address previousImplementation;
+        string networkPrefix;
+    }
+
+    struct LegacyState {
+        string name;
+        string symbol;
+        uint8 decimals;
+        address originToken;
+        address nativeTokenVault;
+        address l2Bridge;
+        bytes32 assetId;
+        uint256 totalSupply;
+    }
+
+    uint256 internal constant HOLDER_BALANCE = 1_000 ether;
+    uint256 internal constant HOLDER_ALLOWANCE = 75 ether;
+
+    SystemUnderTest internal system;
+    address internal holder;
+    address internal spender;
+
+    function setUp() public virtual {
+        _setUpNetwork();
+        system = _fetchOrDeploySystem();
+        holder = makeAddr("migration holder");
+        spender = makeAddr("legacy allowance spender");
+    }
+
+    function test_PreparingTheUpgradeLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
+        assertEq(system.beacon.implementation(), system.previousImplementation);
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
+        assertEq(system.implementation.BRIDGED_ZK_TOKEN(), address(system.bridgedToken));
+        assertEq(address(system.implementation.L1_ZK_TOKEN()), address(system.governanceToken));
+        assertEq(system.upgrade.roleGrantTarget(), address(system.governanceToken));
+        assertEq(system.upgrade.beaconUpgradeTarget(), address(system.beacon));
+        assertEq(system.upgrade.beaconOwner(), system.beacon.owner());
+        assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
+    }
+
+    function test_TheScriptedUpgradePreservesExistingHolderAndBridgeState() public {
+        _fundLegacyHolderAndApproveSpender();
+        LegacyState memory _before = _readLegacyState();
+
+        _grantMintingPermissionThenUpgradeBeacon();
+
+        assertEq(system.beacon.implementation(), address(system.implementation));
+        assertTrue(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
+        assertFalse(
+            system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.implementation))
+        );
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.bridgedToken.allowance(holder, spender), HOLDER_ALLOWANCE);
+        assertEq(system.bridgedToken.name(), _before.name);
+        assertEq(system.bridgedToken.symbol(), _before.symbol);
+        assertEq(system.bridgedToken.decimals(), _before.decimals);
+        assertEq(system.bridgedToken.originToken(), _before.originToken);
+        assertEq(system.bridgedToken.nativeTokenVault(), _before.nativeTokenVault);
+        assertEq(system.bridgedToken.l2Bridge(), _before.l2Bridge);
+        assertEq(system.bridgedToken.assetId(), _before.assetId);
+        assertEq(system.bridgedToken.totalSupply(), _before.totalSupply);
+        assertEq(system.governanceToken.totalSupply(), 0);
+    }
+
+    function testFuzz_AHolderMigratesInTwoStepsWithoutChangingCombinedSupply(uint256 _firstAmount) public {
+        _firstAmount = _bound(_firstAmount, 1, HOLDER_BALANCE - 1);
+        _fundLegacyHolderAndApproveSpender();
+        _grantMintingPermissionThenUpgradeBeacon();
+        uint256 _combinedSupply = system.bridgedToken.totalSupply() + system.governanceToken.totalSupply();
+
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(_firstAmount);
+
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE - _firstAmount);
+        assertEq(system.governanceToken.balanceOf(holder), _firstAmount);
+        assertEq(system.bridgedToken.totalSupply() + system.governanceToken.totalSupply(), _combinedSupply);
+
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(HOLDER_BALANCE - _firstAmount);
+
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.bridgedToken.totalSupply() + system.governanceToken.totalSupply(), _combinedSupply);
+        assertEq(system.bridgedToken.allowance(holder, spender), HOLDER_ALLOWANCE);
+    }
+
+    function test_ARejectedGovernanceMintPreservesLegacyTokensUntilPermissionIsGranted() public {
+        _fundLegacyHolderAndApproveSpender();
+        uint256 _legacySupply = system.bridgedToken.totalSupply();
+        _executePreparedBeaconUpgrade();
+
+        // Deliberately omit the first governance action to verify the cross-token rollback.
+        bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
+        vm.expectRevert(
+            abi.encodePacked(
+                "AccessControl: account ",
+                Strings.toHexString(uint160(address(system.bridgedToken)), 20),
+                " is missing role ",
+                Strings.toHexString(uint256(_minterRole), 32)
+            )
+        );
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(HOLDER_BALANCE);
+
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
+        assertEq(system.governanceToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.totalSupply(), 0);
+
+        _executePreparedMinterGrant();
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(HOLDER_BALANCE);
+
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply - HOLDER_BALANCE);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE);
+    }
+
+    function test_BridgeMintingStillCreatesLegacyBalancesThatHoldersCanMigrate() public {
+        _grantMintingPermissionThenUpgradeBeacon();
+        uint256 _legacySupply = system.bridgedToken.totalSupply();
+        address _nativeTokenVault = system.bridgedToken.nativeTokenVault();
+
+        // Exercise the token boundary used by the real vault; cross-chain message proofs are outside this suite.
+        vm.prank(_nativeTokenVault);
+        system.bridgedToken.bridgeMint(holder, HOLDER_BALANCE);
+
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.balanceOf(holder), 0);
+
+        vm.prank(_nativeTokenVault);
+        system.bridgedToken.bridgeBurn(holder, HOLDER_BALANCE / 2);
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(HOLDER_BALANCE / 2);
+
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE / 2);
+        assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE / 2);
+    }
+
+    function test_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior() public {
+        BridgedStandardErc20Migration _otherToken = _deployAnotherProxyOnTheLiveBeacon();
+        _otherToken.bridgeMint(holder, HOLDER_BALANCE);
+
+        _grantMintingPermissionThenUpgradeBeacon();
+
+        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE);
+        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__NotBridgedZkToken.selector);
+        vm.prank(holder);
+        _otherToken.migrateBalance(HOLDER_BALANCE);
+
+        _otherToken.bridgeMint(holder, HOLDER_BALANCE);
+        _otherToken.bridgeBurn(holder, HOLDER_BALANCE / 2);
+
+        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE * 3 / 2);
+        assertEq(_otherToken.totalSupply(), HOLDER_BALANCE * 3 / 2);
+        assertEq(system.governanceToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.totalSupply(), 0);
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(_otherToken)));
+    }
+
+    function test_RevertIf_UpgradePreparationRunsOnTheWrongNetwork() public {
+        vm.chainId(block.chainid + 1);
+        vm.expectRevert(bytes("BridgeMigrationScript: wrong network; select the concrete script for this chain"));
+        system.upgrade.run();
+
+        assertEq(system.beacon.implementation(), system.previousImplementation);
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
+    }
+
+    function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
+        BridgedStandardErc20Migration _wrongImplementation =
+            new BridgedStandardErc20Migration(makeAddr("different bridged proxy"), system.governanceToken);
+        _expectImplementationPreparationToRevert(
+            address(_wrongImplementation),
+            "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
+        );
+
+        // A proxy forwards both expected getters but cannot safely be a beacon implementation:
+        // delegatecall would read its implementation slot from each bridged token's storage.
+        ERC1967Proxy _forwardingProxy = new ERC1967Proxy(address(system.implementation), "");
+        _expectImplementationPreparationToRevert(
+            address(_forwardingProxy),
+            "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "
+            "use the direct implementation deployed with this checkout and compiler settings"
+        );
+
+        assertEq(system.beacon.implementation(), system.previousImplementation);
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
+    }
+
+    function _readLegacyState() internal view returns (LegacyState memory) {
+        return LegacyState({
+            name: system.bridgedToken.name(),
+            symbol: system.bridgedToken.symbol(),
+            decimals: system.bridgedToken.decimals(),
+            originToken: system.bridgedToken.originToken(),
+            nativeTokenVault: system.bridgedToken.nativeTokenVault(),
+            l2Bridge: system.bridgedToken.l2Bridge(),
+            assetId: system.bridgedToken.assetId(),
+            totalSupply: system.bridgedToken.totalSupply()
+        });
+    }
+
+    function _setUpNetwork() internal virtual;
+
+    function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
+
+    function _deployAndPrepareSystem(
+        DeployBridgedZkMigration _deployment,
+        PrepareBridgedZkMigrationUpgrade _upgrade,
+        address _bridgedToken,
+        address _beacon,
+        string memory _networkPrefix
+    ) internal returns (SystemUnderTest memory) {
+        IL1ZkToken _governanceToken = _deployL1ZkTokenBytecodeFixture();
+        address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
+        // Each fork suite owns different environment keys, so parallel network setup cannot race.
+        vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
+        _deployment.disableLogging();
+        _deployment.run();
+        vm.setEnv(
+            string.concat(_networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION"),
+            vm.toString(address(_deployment.implementation()))
+        );
+        _upgrade.disableLogging();
+        _upgrade.run();
+
+        if (!_governanceToken.hasRole(_upgrade.roleGrantAdminRole(), address(this))) {
+            revert(
+                "BridgedZkMigrationUpgradeTest: fixture admin cannot grant the minter role; review token initialization"
+            );
+        }
+        return SystemUnderTest({
+            bridgedToken: BridgedStandardErc20Migration(_bridgedToken),
+            governanceToken: _governanceToken,
+            beacon: UpgradeableBeacon(_beacon),
+            implementation: _deployment.implementation(),
+            upgrade: _upgrade,
+            previousImplementation: _previousImplementation,
+            networkPrefix: _networkPrefix
+        });
+    }
+
+    function _deployL1ZkTokenBytecodeFixture() internal returns (IL1ZkToken) {
+        // Replace this helper with the actual L1ZkToken deployment script once its source is integrated.
+        // For an already-deployed token, return its address and use its real role administrator in the grant helper.
+        string memory _runtimePath = "test/fixtures/L1ZkToken.runtime.hex";
+        bytes memory _runtime = vm.parseBytes(vm.readLine(_runtimePath));
+        vm.closeFile(_runtimePath);
+        if (_runtime.length == 0) {
+            revert(
+                "BridgedZkMigrationUpgradeTest: L1ZkToken runtime fixture is empty; regenerate the checked-in fixture"
+            );
+        }
+
+        address _implementation = address(new L1ZkTokenRuntimeDeployment(_runtime));
+        ProxyAdmin _proxyAdmin = new ProxyAdmin();
+        TransparentUpgradeableProxy _proxy = new TransparentUpgradeableProxy(
+            _implementation,
+            address(_proxyAdmin),
+            abi.encodeCall(IL1ZkToken.initialize, (address(this), address(this), 0))
+        );
+        return IL1ZkToken(address(_proxy));
+    }
+
+    function _fundLegacyHolderAndApproveSpender() internal {
+        deal(address(system.bridgedToken), holder, HOLDER_BALANCE, true);
+        vm.prank(holder);
+        system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
+    }
+
+    function _expectImplementationPreparationToRevert(address _implementation, string memory _reason) internal {
+        // Keep every implementation-input rejection in one test: environment writes are process-global.
+        // Other tests use prepared outputs or reject the wrong network before reading this input.
+        string memory _inputName = string.concat(system.networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION");
+        vm.setEnv(_inputName, vm.toString(_implementation));
+        vm.expectRevert(bytes(_reason));
+        system.upgrade.run();
+        vm.setEnv(_inputName, vm.toString(address(system.implementation)));
+    }
+
+    function _grantMintingPermissionThenUpgradeBeacon() internal {
+        _executePreparedMinterGrant();
+        _executePreparedBeaconUpgrade();
+    }
+
+    function _executePreparedMinterGrant() internal {
+        (bool _success, bytes memory _returnData) =
+            system.upgrade.roleGrantTarget().call(system.upgrade.roleGrantCalldata());
+        if (!_success) {
+            revert(
+                string.concat("BridgedZkMigrationUpgradeTest: prepared minter grant failed: ", vm.toString(_returnData))
+            );
+        }
+    }
+
+    function _executePreparedBeaconUpgrade() internal {
+        address _target = system.upgrade.beaconUpgradeTarget();
+        bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
+        // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
+        vm.prank(system.upgrade.beaconOwner());
+        (bool _success, bytes memory _returnData) = _target.call(_calldata);
+        if (!_success) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: prepared beacon upgrade failed: ", vm.toString(_returnData)
+                )
+            );
+        }
+    }
+
+    function _deployAnotherProxyOnTheLiveBeacon() internal returns (BridgedStandardErc20Migration) {
+        BridgedStandardErc20Migration _otherToken =
+            BridgedStandardErc20Migration(address(new BeaconProxy(address(system.beacon), "")));
+        // Initialize after construction because the live implementation decodes metadata through proxy callbacks.
+        _otherToken.bridgeInitialize(
+            keccak256("unrelated bridged token"),
+            makeAddr("unrelated origin token"),
+            DataEncoding.encodeTokenData(
+                block.chainid, abi.encode("Other Token"), abi.encode("OTHER"), abi.encode(uint8(18))
+            )
+        );
+        return _otherToken;
+    }
+}
+
+contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest {
+    uint256 internal constant FORK_BLOCK = 26_280_000;
+
+    function _setUpNetwork() internal override {
+        vm.createSelectFork("mainnet", FORK_BLOCK);
+    }
+
+    function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
+        return _deployAndPrepareSystem(
+            new DeployBridgedZkMigrationMainnet(),
+            new PrepareBridgedZkMigrationUpgradeMainnet(),
+            0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5,
+            0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A,
+            "MAINNET"
+        );
+    }
+}
+
+contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest {
+    uint256 internal constant FORK_BLOCK = 12_005_100;
+
+    function _setUpNetwork() internal override {
+        vm.createSelectFork("sepolia", FORK_BLOCK);
+    }
+
+    function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
+        return _deployAndPrepareSystem(
+            new DeployBridgedZkMigrationSepolia(),
+            new PrepareBridgedZkMigrationUpgradeSepolia(),
+            0x2569600E58850a0AaD61F7Dd2569516C3d909521,
+            0xdc02065eFB949dd1a05b999E20aC005FA45D38aF,
+            "SEPOLIA"
+        );
+    }
+}

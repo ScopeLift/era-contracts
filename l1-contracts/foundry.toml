@@ -71,6 +71,10 @@ bytecode_hash = "none"
 enable_eravm_extensions = true
 zksolc = "1.5.17"
 
+[rpc_endpoints]
+mainnet = "${MAINNET_RPC_URL}"
+sepolia = "${SEPOLIA_RPC_URL}"
+
 [profile.invariant_tests_l1context]
 test = "test"
 ignored_error_codes = ["missing-receive-ether", "code-size", 2018, 5667, 2519, 6321, 3149, 3860]
