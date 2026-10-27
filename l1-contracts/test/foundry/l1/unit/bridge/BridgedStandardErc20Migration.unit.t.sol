@@ -23,8 +23,12 @@ contract BridgedStandardErc20MigrationTest is Test {
 
     function setUp() public virtual {
         UpgradeableBeacon _beacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
-        bytes memory _data =
-            DataEncoding.encodeTokenData(block.chainid, abi.encode("ZK"), abi.encode("ZK"), abi.encode(uint8(18)));
+        bytes memory _data = DataEncoding.encodeTokenData(
+            block.chainid,
+            abi.encode("ZK"),
+            abi.encode("ZK"),
+            abi.encode(uint8(18))
+        );
         token = BridgedStandardErc20Migration(address(new BeaconProxy(address(_beacon), "")));
         otherToken = BridgedStandardErc20Migration(address(new BeaconProxy(address(_beacon), "")));
         // Metadata decoding calls back into the proxy, so initialize after proxy construction.
