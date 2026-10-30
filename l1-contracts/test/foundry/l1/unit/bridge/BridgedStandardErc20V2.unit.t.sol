@@ -554,6 +554,51 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
     }
 }
 
+contract BridgeBurn is BridgedStandardErc20V2Test {
+    function testFuzz_BurnsLegacyZkBalancesAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, type(uint256).max);
+        _amount = _bound(_amount, 1, _balance);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeBurn(_holder, _amount);
+        assertEq(token.balanceOf(_holder), _balance - _amount);
+    }
+
+    function testFuzz_ReducesLegacyZkSupplyAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, type(uint256).max);
+        _amount = _bound(_amount, 1, _balance);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeBurn(_holder, _amount);
+        assertEq(token.totalSupply(), _balance - _amount);
+    }
+
+    function testFuzz_RevertIf_TheHolderOnlyHasGovernanceTokensFromABridgeMint(
+        address _holder,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeMint(_holder, _amount);
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
+        token.bridgeBurn(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheHolderHasMigratedTheirEntireLegacyBalance(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _amount);
+        _upgradeBeaconToV2Implementation();
+        vm.prank(_holder);
+        token.migrateBalance(_amount);
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
+        token.bridgeBurn(_holder, _amount);
+    }
+}
+
 contract BridgeMint is BridgedStandardErc20V2Test {
     function testFuzz_IncreasesTheNonZkBalanceAfterTheUpgrade(
         address _holder,
