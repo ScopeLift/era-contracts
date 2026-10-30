@@ -215,7 +215,208 @@ contract Constructor is BridgedStandardErc20V2Test {
     }
 }
 
+contract BridgeMint is BridgedStandardErc20V2Test {
+    function testFuzz_IncreasesTheNonZkBalanceAfterTheUpgrade(
+        address _holder,
+        uint256 _balance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 0, type(uint256).max - _balance);
+        otherToken.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        otherToken.bridgeMint(_holder, _amount);
+        assertEq(otherToken.balanceOf(_holder), _balance + _amount);
+    }
 
+    function testFuzz_IncreasesNonZkTotalSupplyAfterTheUpgrade(
+        address _holder,
+        uint256 _supply,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        address _otherHolder = makeAddr("Existing non-ZK holder");
+        vm.assume(_holder != _otherHolder);
+        _amount = _bound(_amount, 0, type(uint256).max - _supply);
+        otherToken.bridgeMint(_otherHolder, _supply);
+        _upgradeBeaconToV2Implementation();
+        otherToken.bridgeMint(_holder, _amount);
+        assertEq(otherToken.totalSupply(), _supply + _amount);
+    }
+
+    function testFuzz_PreservesGovernanceSupplyWhenMintingNonZkAfterTheUpgrade(
+        address _holder,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, type(uint256).max);
+        _upgradeBeaconToV2Implementation();
+        otherToken.bridgeMint(_holder, _amount);
+        assertEq(governanceToken.totalSupply(), 0);
+    }
+
+    function testFuzz_IncreasesTheRecipientsGovernanceBalanceForZkBridgeMints(
+        address _holder,
+        uint256 _governanceBalance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _governanceBalance = _boundToRemainingGovernanceTokenSupply(_governanceBalance);
+        _mintGovernanceTokensToAccount(_holder, _governanceBalance);
+        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeMint(_holder, _amount);
+        assertEq(governanceToken.balanceOf(_holder), _governanceBalance + _amount);
+    }
+
+    function testFuzz_LeavesLegacySupplyUnchangedForZkBridgeMints(
+        address _holder,
+        uint256 _legacyBalance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        token.bridgeMint(_holder, _legacyBalance);
+        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeMint(_holder, _amount);
+        assertEq(token.totalSupply(), _legacyBalance);
+    }
+
+    function testFuzz_PreservesLegacyMintingForOtherTokens(
+        address _holder,
+        uint256 _legacyBalance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        otherToken.bridgeMint(_holder, _legacyBalance);
+        _amount = _bound(_amount, 0, type(uint256).max - _legacyBalance);
+        _upgradeBeaconToV2Implementation();
+        otherToken.bridgeMint(_holder, _amount);
+        assertEq(otherToken.balanceOf(_holder), _legacyBalance + _amount);
+    }
+
+    function testFuzz_DoesNotMintGovernanceTokensForOtherAssets(
+        address _holder,
+        uint256 _governanceSupply,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _governanceSupply = _bound(_governanceSupply, 0, GOVERNANCE_TOKEN_MAX_SUPPLY - 1);
+        _mintGovernanceTokensToAccount(_holder, _governanceSupply);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY - _governanceSupply);
+        governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(otherToken));
+        _upgradeBeaconToV2Implementation();
+        otherToken.bridgeMint(_holder, _amount);
+        assertEq(governanceToken.totalSupply(), _governanceSupply);
+    }
+
+    function testFuzz_PreservesTheLegacyBalanceWhenGovernanceMintingFails(
+        address _holder,
+        uint256 _balance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        vm.expectRevert(_governanceMintUnauthorizedError());
+        token.bridgeMint(_holder, _amount);
+        assertEq(token.balanceOf(_holder), _balance);
+    }
+
+    function testFuzz_PreservesLegacyTotalSupplyWhenGovernanceMintingFails(
+        address _holder,
+        uint256 _balance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        vm.expectRevert(_governanceMintUnauthorizedError());
+        token.bridgeMint(_holder, _amount);
+        assertEq(token.totalSupply(), _balance);
+    }
+
+    function testFuzz_EmitsABridgeMintEventForNonZkAfterTheUpgrade(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _upgradeBeaconToV2Implementation();
+        vm.expectEmit(true, false, false, true, address(otherToken));
+        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
+        otherToken.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_EmitsATransferEventForNonZkAfterTheUpgrade(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _upgradeBeaconToV2Implementation();
+        vm.expectEmit(true, true, false, true, address(otherToken));
+        emit IERC20Upgradeable.Transfer(address(0), _holder, _amount);
+        otherToken.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_EmitsABridgeMintEvent(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
+        _upgradeBeaconToV2Implementation();
+        vm.expectEmit(address(token));
+        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
+        token.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_EmitsABridgeMintEventForOtherTokens(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _upgradeBeaconToV2Implementation();
+        vm.expectEmit(address(otherToken));
+        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
+        otherToken.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheNonZkMintCallerIsNotTheNativeTokenVaultAfterTheUpgrade(
+        address _caller,
+        address _holder,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        vm.assume(_caller != otherToken.nativeTokenVault());
+        _upgradeBeaconToV2Implementation();
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
+        vm.prank(_caller);
+        otherToken.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheCallerIsNotTheVault(address _caller, address _holder, uint256 _amount) public {
+        vm.assume(_caller != address(this));
+        _upgradeBeaconToV2Implementation();
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
+        vm.prank(_caller);
+        token.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheCallerIsNotTheVaultForOtherTokens(
+        address _caller,
+        address _holder,
+        uint256 _amount
+    ) public {
+        vm.assume(_caller != address(this));
+        _upgradeBeaconToV2Implementation();
+        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
+        vm.prank(_caller);
+        otherToken.bridgeMint(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheGovernanceMintFails(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        _upgradeBeaconToV2Implementation();
+        vm.expectRevert(_governanceMintUnauthorizedError());
+        token.bridgeMint(_holder, _amount);
+    }
+}
 
 contract BridgeBurn is BridgedStandardErc20V2Test {
     function testFuzz_ReducesTheNonZkBalanceAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
@@ -292,6 +493,26 @@ contract BridgeBurn is BridgedStandardErc20V2Test {
         assertEq(governanceToken.totalSupply(), 0);
     }
 
+    function testFuzz_BurnsLegacyZkBalancesAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, type(uint256).max);
+        _amount = _bound(_amount, 1, _balance);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeBurn(_holder, _amount);
+        assertEq(token.balanceOf(_holder), _balance - _amount);
+    }
+
+    function testFuzz_ReducesLegacyZkSupplyAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, type(uint256).max);
+        _amount = _bound(_amount, 1, _balance);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeBurn(_holder, _amount);
+        assertEq(token.totalSupply(), _balance - _amount);
+    }
+
     function testFuzz_EmitsABridgeBurnEventForNonZkAfterTheUpgrade(address _holder, uint256 _amount) public {
         _assumeNonZeroTokenAccount(_holder);
         otherToken.bridgeMint(_holder, _amount);
@@ -353,6 +574,29 @@ contract BridgeBurn is BridgedStandardErc20V2Test {
         _upgradeBeaconToV2Implementation();
         vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
         vm.prank(_caller);
+        token.bridgeBurn(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheHolderOnlyHasGovernanceTokensFromABridgeMint(
+        address _holder,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _upgradeBeaconToV2Implementation();
+        token.bridgeMint(_holder, _amount);
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
+        token.bridgeBurn(_holder, _amount);
+    }
+
+    function testFuzz_RevertIf_TheHolderHasMigratedTheirEntireLegacyBalance(address _holder, uint256 _amount) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _amount);
+        _upgradeBeaconToV2Implementation();
+        vm.prank(_holder);
+        token.migrateBalance(_amount);
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
         token.bridgeBurn(_holder, _amount);
     }
 }
@@ -551,253 +795,5 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
         vm.prank(_holder);
         token.migrateBalance(_amount);
         assertEq(token.totalSupply(), _balance);
-    }
-}
-
-contract BridgeBurn is BridgedStandardErc20V2Test {
-    function testFuzz_BurnsLegacyZkBalancesAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, type(uint256).max);
-        _amount = _bound(_amount, 1, _balance);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        token.bridgeBurn(_holder, _amount);
-        assertEq(token.balanceOf(_holder), _balance - _amount);
-    }
-
-    function testFuzz_ReducesLegacyZkSupplyAfterTheUpgrade(address _holder, uint256 _balance, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, type(uint256).max);
-        _amount = _bound(_amount, 1, _balance);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        token.bridgeBurn(_holder, _amount);
-        assertEq(token.totalSupply(), _balance - _amount);
-    }
-
-    function testFuzz_RevertIf_TheHolderOnlyHasGovernanceTokensFromABridgeMint(
-        address _holder,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        _upgradeBeaconToV2Implementation();
-        token.bridgeMint(_holder, _amount);
-        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
-        token.bridgeBurn(_holder, _amount);
-    }
-
-    function testFuzz_RevertIf_TheHolderHasMigratedTheirEntireLegacyBalance(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        token.bridgeMint(_holder, _amount);
-        _upgradeBeaconToV2Implementation();
-        vm.prank(_holder);
-        token.migrateBalance(_amount);
-        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
-        token.bridgeBurn(_holder, _amount);
-    }
-}
-
-contract BridgeMint is BridgedStandardErc20V2Test {
-    function testFuzz_IncreasesTheNonZkBalanceAfterTheUpgrade(
-        address _holder,
-        uint256 _balance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _bound(_amount, 0, type(uint256).max - _balance);
-        otherToken.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        otherToken.bridgeMint(_holder, _amount);
-        assertEq(otherToken.balanceOf(_holder), _balance + _amount);
-    }
-
-    function testFuzz_IncreasesNonZkTotalSupplyAfterTheUpgrade(
-        address _holder,
-        uint256 _supply,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        address _otherHolder = makeAddr("Existing non-ZK holder");
-        vm.assume(_holder != _otherHolder);
-        _amount = _bound(_amount, 0, type(uint256).max - _supply);
-        otherToken.bridgeMint(_otherHolder, _supply);
-        _upgradeBeaconToV2Implementation();
-        otherToken.bridgeMint(_holder, _amount);
-        assertEq(otherToken.totalSupply(), _supply + _amount);
-    }
-
-    function testFuzz_PreservesGovernanceSupplyWhenMintingNonZkAfterTheUpgrade(
-        address _holder,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _bound(_amount, 1, type(uint256).max);
-        _upgradeBeaconToV2Implementation();
-        otherToken.bridgeMint(_holder, _amount);
-        assertEq(governanceToken.totalSupply(), 0);
-    }
-
-    function testFuzz_EmitsABridgeMintEventForNonZkAfterTheUpgrade(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _upgradeBeaconToV2Implementation();
-        vm.expectEmit(true, false, false, true, address(otherToken));
-        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
-        otherToken.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_EmitsATransferEventForNonZkAfterTheUpgrade(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _upgradeBeaconToV2Implementation();
-        vm.expectEmit(true, true, false, true, address(otherToken));
-        emit IERC20Upgradeable.Transfer(address(0), _holder, _amount);
-        otherToken.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_RevertIf_TheNonZkMintCallerIsNotTheNativeTokenVaultAfterTheUpgrade(
-        address _caller,
-        address _holder,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        vm.assume(_caller != otherToken.nativeTokenVault());
-        _upgradeBeaconToV2Implementation();
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        vm.prank(_caller);
-        otherToken.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_IncreasesTheRecipientsGovernanceBalanceForZkBridgeMints(
-        address _holder,
-        uint256 _governanceBalance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _governanceBalance = _boundToRemainingGovernanceTokenSupply(_governanceBalance);
-        _mintGovernanceTokensToAccount(_holder, _governanceBalance);
-        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
-        _upgradeBeaconToV2Implementation();
-        token.bridgeMint(_holder, _amount);
-        assertEq(governanceToken.balanceOf(_holder), _governanceBalance + _amount);
-    }
-
-    function testFuzz_LeavesLegacySupplyUnchangedForZkBridgeMints(
-        address _holder,
-        uint256 _legacyBalance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        token.bridgeMint(_holder, _legacyBalance);
-        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
-        _upgradeBeaconToV2Implementation();
-        token.bridgeMint(_holder, _amount);
-        assertEq(token.totalSupply(), _legacyBalance);
-    }
-
-    function testFuzz_PreservesLegacyMintingForOtherTokens(
-        address _holder,
-        uint256 _legacyBalance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        otherToken.bridgeMint(_holder, _legacyBalance);
-        _amount = _bound(_amount, 0, type(uint256).max - _legacyBalance);
-        _upgradeBeaconToV2Implementation();
-        otherToken.bridgeMint(_holder, _amount);
-        assertEq(otherToken.balanceOf(_holder), _legacyBalance + _amount);
-    }
-
-    function testFuzz_DoesNotMintGovernanceTokensForOtherAssets(
-        address _holder,
-        uint256 _governanceSupply,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _governanceSupply = _bound(_governanceSupply, 0, GOVERNANCE_TOKEN_MAX_SUPPLY - 1);
-        _mintGovernanceTokensToAccount(_holder, _governanceSupply);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY - _governanceSupply);
-        governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(otherToken));
-        _upgradeBeaconToV2Implementation();
-        otherToken.bridgeMint(_holder, _amount);
-        assertEq(governanceToken.totalSupply(), _governanceSupply);
-    }
-
-    function testFuzz_PreservesTheLegacyBalanceWhenGovernanceMintingFails(
-        address _holder,
-        uint256 _balance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
-        vm.expectRevert(_governanceMintUnauthorizedError());
-        token.bridgeMint(_holder, _amount);
-        assertEq(token.balanceOf(_holder), _balance);
-    }
-
-    function testFuzz_PreservesLegacyTotalSupplyWhenGovernanceMintingFails(
-        address _holder,
-        uint256 _balance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
-        vm.expectRevert(_governanceMintUnauthorizedError());
-        token.bridgeMint(_holder, _amount);
-        assertEq(token.totalSupply(), _balance);
-    }
-
-    function testFuzz_EmitsABridgeMintEvent(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _boundToRemainingGovernanceTokenSupply(_amount);
-        _upgradeBeaconToV2Implementation();
-        vm.expectEmit(address(token));
-        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
-        token.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_EmitsABridgeMintEventForOtherTokens(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _upgradeBeaconToV2Implementation();
-        vm.expectEmit(address(otherToken));
-        emit IBridgedStandardToken.BridgeMint(_holder, _amount);
-        otherToken.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_RevertIf_TheCallerIsNotTheVault(address _caller, address _holder, uint256 _amount) public {
-        vm.assume(_caller != address(this));
-        _upgradeBeaconToV2Implementation();
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        vm.prank(_caller);
-        token.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_RevertIf_TheCallerIsNotTheVaultForOtherTokens(
-        address _caller,
-        address _holder,
-        uint256 _amount
-    ) public {
-        vm.assume(_caller != address(this));
-        _upgradeBeaconToV2Implementation();
-        vm.expectRevert(abi.encodeWithSelector(Unauthorized.selector, _caller));
-        vm.prank(_caller);
-        otherToken.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_RevertIf_TheGovernanceMintFails(address _holder, uint256 _amount) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
-        _upgradeBeaconToV2Implementation();
-        vm.expectRevert(_governanceMintUnauthorizedError());
-        token.bridgeMint(_holder, _amount);
     }
 }
