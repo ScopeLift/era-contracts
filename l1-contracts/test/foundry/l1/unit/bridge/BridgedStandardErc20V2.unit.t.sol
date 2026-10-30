@@ -9,11 +9,10 @@ import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
+import {L1ZkTokenFixture} from "../../../../fixtures/L1ZkTokenFixture.sol";
 
-contract BridgedStandardErc20V2Test is Test {
+contract BridgedStandardErc20V2Test is Test, L1ZkTokenFixture {
     event BalanceMigrated(address indexed account, uint256 amount);
-
-    error BridgedStandardErc20V2Test__EmptyL1ZkTokenRuntime();
 
     UpgradeableBeacon internal beacon;
     BridgedStandardErc20V2 internal token;
@@ -33,14 +32,8 @@ contract BridgedStandardErc20V2Test is Test {
         // Metadata decoding calls back into the proxy, so initialize after proxy construction.
         token.bridgeInitialize(bytes32(uint256(1)), address(0x5678), _data);
         otherToken.bridgeInitialize(bytes32(uint256(2)), address(0x6789), _data);
-        string memory _runtimePath = "test/fixtures/L1ZkToken.runtime.hex";
-        string memory _runtimeHex = vm.readLine(_runtimePath);
-        vm.closeFile(_runtimePath);
-        if (bytes(_runtimeHex).length == 0) {
-            revert BridgedStandardErc20V2Test__EmptyL1ZkTokenRuntime();
-        }
         governanceToken = IL1ZkToken(makeAddr("L1ZkToken"));
-        vm.etch(address(governanceToken), vm.parseBytes(_runtimeHex));
+        vm.etch(address(governanceToken), vm.parseBytes(L1_ZK_TOKEN_RUNTIME));
         governanceToken.initialize(address(this), address(this), 0);
         governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(token));
     }
