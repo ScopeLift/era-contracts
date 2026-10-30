@@ -63,7 +63,7 @@ contract BridgedStandardErc20V2 is BridgedStandardERC20 {
     /// @param _amount The number of tokens to mint in raw units.
     /// @dev For ZK, BridgeMint records an L1 governance mint without increasing legacy supply.
     function bridgeMint(address _to, uint256 _amount) external override onlyNTV {
-        if (address(this) == BRIDGED_ZK_TOKEN) {
+        if (_isBridgedZkToken()) {
             L1_ZK_TOKEN.mint(_to, _amount);
         } else {
             _mint(_to, _amount);
@@ -83,9 +83,14 @@ contract BridgedStandardErc20V2 is BridgedStandardERC20 {
         emit BalanceMigrated(msg.sender, _amount);
     }
 
+    /// @notice Returns whether execution is through the configured bridged-ZK proxy.
+    function _isBridgedZkToken() internal view returns (bool) {
+        return address(this) == BRIDGED_ZK_TOKEN;
+    }
+
     /// @notice Rejects migration outside the configured bridged-ZK proxy.
     function _revertIfNotBridgedZkToken() internal view {
-        if (address(this) != BRIDGED_ZK_TOKEN) {
+        if (!_isBridgedZkToken()) {
             revert BridgedStandardErc20V2__NotBridgedZkToken();
         }
     }
