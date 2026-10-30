@@ -714,9 +714,10 @@ contract BridgeMint is BridgedStandardErc20V2Test {
         uint256 _amount
     ) public {
         _assumeNonZeroTokenAccount(_holder);
-        _governanceSupply = _boundToRemainingGovernanceTokenSupply(_governanceSupply);
+        _governanceSupply = _bound(_governanceSupply, 0, GOVERNANCE_TOKEN_MAX_SUPPLY - 1);
         _mintGovernanceTokensToAccount(_holder, _governanceSupply);
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY - _governanceSupply);
+        governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(otherToken));
         _upgradeBeaconToV2Implementation();
         otherToken.bridgeMint(_holder, _amount);
         assertEq(governanceToken.totalSupply(), _governanceSupply);
