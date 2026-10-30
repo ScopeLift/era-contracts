@@ -723,6 +723,38 @@ contract BridgeMint is BridgedStandardErc20V2Test {
         assertEq(governanceToken.totalSupply(), _governanceSupply);
     }
 
+    function testFuzz_PreservesTheLegacyBalanceWhenGovernanceMintingFails(
+        address _holder,
+        uint256 _balance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        vm.expectRevert(_governanceMintUnauthorizedError());
+        token.bridgeMint(_holder, _amount);
+        assertEq(token.balanceOf(_holder), _balance);
+    }
+
+    function testFuzz_PreservesLegacyTotalSupplyWhenGovernanceMintingFails(
+        address _holder,
+        uint256 _balance,
+        uint256 _amount
+    ) public {
+        _assumeNonZeroTokenAccount(_holder);
+        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
+        token.bridgeMint(_holder, _balance);
+        _upgradeBeaconToV2Implementation();
+        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
+        vm.expectRevert(_governanceMintUnauthorizedError());
+        token.bridgeMint(_holder, _amount);
+        assertEq(token.totalSupply(), _balance);
+    }
+
     function testFuzz_EmitsABridgeMintEvent(address _holder, uint256 _amount) public {
         _assumeNonZeroTokenAccount(_holder);
         _amount = _boundToRemainingGovernanceTokenSupply(_amount);
@@ -767,37 +799,5 @@ contract BridgeMint is BridgedStandardErc20V2Test {
         _upgradeBeaconToV2Implementation();
         vm.expectRevert(_governanceMintUnauthorizedError());
         token.bridgeMint(_holder, _amount);
-    }
-
-    function testFuzz_PreservesTheLegacyBalanceWhenGovernanceMintingFails(
-        address _holder,
-        uint256 _balance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
-        vm.expectRevert(_governanceMintUnauthorizedError());
-        token.bridgeMint(_holder, _amount);
-        assertEq(token.balanceOf(_holder), _balance);
-    }
-
-    function testFuzz_PreservesLegacyTotalSupplyWhenGovernanceMintingFails(
-        address _holder,
-        uint256 _balance,
-        uint256 _amount
-    ) public {
-        _assumeNonZeroTokenAccount(_holder);
-        _balance = _bound(_balance, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        _amount = _bound(_amount, 1, GOVERNANCE_TOKEN_MAX_SUPPLY);
-        token.bridgeMint(_holder, _balance);
-        _upgradeBeaconToV2Implementation();
-        governanceToken.revokeRole(governanceToken.MINTER_ROLE(), address(token));
-        vm.expectRevert(_governanceMintUnauthorizedError());
-        token.bridgeMint(_holder, _amount);
-        assertEq(token.totalSupply(), _balance);
     }
 }
