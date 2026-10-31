@@ -5,7 +5,7 @@ import {PrepareBridgedZkMigrationUpgrade} from "./PrepareBridgedZkMigrationUpgra
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
 contract PrepareBridgedZkMigrationUpgradeMainnet is PrepareBridgedZkMigrationUpgrade {
     function run() public override {
@@ -22,8 +22,8 @@ contract PrepareBridgedZkMigrationUpgradeMainnet is PrepareBridgedZkMigrationUpg
         });
     }
 
-    function _getImplementation() internal view override returns (BridgedStandardErc20Migration) {
-        return BridgedStandardErc20Migration(vm.envAddress("MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION"));
+    function _getImplementation() internal view override returns (BridgedStandardErc20V2) {
+        return BridgedStandardErc20V2(vm.envAddress("MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION"));
     }
 }
 

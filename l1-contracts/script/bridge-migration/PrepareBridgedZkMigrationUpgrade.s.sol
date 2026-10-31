@@ -4,7 +4,7 @@ pragma solidity 0.8.28;
 import {IAccessControl} from "@openzeppelin/contracts-v4/access/IAccessControl.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
 abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
     address public roleGrantTarget;
@@ -19,7 +19,7 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         _validateTestOnlyExecution();
         DeploymentParams memory _params = _getDeploymentParams();
         _validateDeploymentParams(_params);
-        BridgedStandardErc20Migration _implementation = _getImplementation();
+        BridgedStandardErc20V2 _implementation = _getImplementation();
         _validateImplementation(_params, _implementation);
         _validateImplementationBytecode(_params, _implementation);
         _logDeploymentParams(_params);
@@ -47,16 +47,16 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         _log("Both calls have zero ETH value. No initializer or metadata reinitializer is needed.");
     }
 
-    function _getImplementation() internal view virtual returns (BridgedStandardErc20Migration);
+    function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
 
     function _validateImplementationBytecode(
         DeploymentParams memory _params,
-        BridgedStandardErc20Migration _implementation
+        BridgedStandardErc20V2 _implementation
     ) internal {
         // Simulation-only reference: never broadcast this deployment or include it in governance calldata.
         // Comparing runtime code also rejects proxies that forward the correct immutable getters.
-        BridgedStandardErc20Migration _reference =
-            new BridgedStandardErc20Migration(address(_params.bridgedZkToken), _params.l1ZkToken);
+        BridgedStandardErc20V2 _reference =
+            new BridgedStandardErc20V2(address(_params.bridgedZkToken), _params.l1ZkToken);
         if (address(_implementation).codehash != address(_reference).codehash) {
             revert(
                 "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "

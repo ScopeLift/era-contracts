@@ -2,10 +2,10 @@
 pragma solidity 0.8.28;
 
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
 abstract contract DeployBridgedZkMigration is BridgeMigrationScript {
-    BridgedStandardErc20Migration public implementation;
+    BridgedStandardErc20V2 public implementation;
 
     function run() public virtual override {
         _validateTestOnlyExecution();
@@ -15,7 +15,7 @@ abstract contract DeployBridgedZkMigration is BridgeMigrationScript {
 
         _log("[TEST ONLY] Creating the migration implementation in the test EVM");
         // Broadcasting is deliberately absent while deployment is locked.
-        implementation = new BridgedStandardErc20Migration(address(_params.bridgedZkToken), _params.l1ZkToken);
+        implementation = new BridgedStandardErc20V2(address(_params.bridgedZkToken), _params.l1ZkToken);
 
         _validateImplementation(_params, implementation);
         _log(string.concat("Migration implementation: ", vm.toString(address(implementation))));

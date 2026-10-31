@@ -7,7 +7,7 @@ import {console2} from "forge-std/console2.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 
 abstract contract BridgeMigrationScript is Script {
@@ -90,7 +90,7 @@ abstract contract BridgeMigrationScript is Script {
         _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
     }
 
-    function _validateImplementation(DeploymentParams memory _params, BridgedStandardErc20Migration _implementation)
+    function _validateImplementation(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation)
         internal
         view
     {

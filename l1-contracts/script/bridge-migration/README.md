@@ -1,6 +1,6 @@
 # Bridged ZK migration deployment
 
-These scripts are currently **locked to Foundry tests**. They create `BridgedStandardErc20Migration`
+These scripts are currently **locked to Foundry tests**. They create `BridgedStandardErc20V2`
 and prepare upgrade calldata only inside the test EVM. Do not run them with `forge script`, including
 dry runs. Fork testing uses Ethereum Foundry (`forge`), not EraVM mode.
 The implementation is configured by constructor immutables. Its initializers are disabled, and the
@@ -100,7 +100,7 @@ verifies the upgrade payloads and token behavior; it does not simulate upstream 
 approval or timelocks.
 
 **Temporary L1 token dependency:** the tests CREATE an implementation from the checked-in
-`test/fixtures/L1ZkToken.runtime.hex`, then deploy a transparent proxy with atomic initialization. This
+`test/fixtures/L1ZkTokenFixture.sol`, then deploy a transparent proxy with atomic initialization. This
 uses the actual token runtime rather than a token mock. It is a test fixture, not a production token
 deployment script. Once the actual `L1ZkToken` deployment is available, replace the fixture helper with
 the real token deployment script or deployed proxy address. For an already-deployed token:

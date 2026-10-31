@@ -9,8 +9,9 @@ import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmi
 import {
     TransparentUpgradeableProxy
 } from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {L1ZkTokenFixture} from "test/fixtures/L1ZkTokenFixture.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
-import {BridgedStandardErc20Migration} from "contracts/bridge/BridgedStandardErc20Migration.sol";
+import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {DeployBridgedZkMigration} from "script/bridge-migration/DeployBridgedZkMigration.s.sol";
@@ -35,12 +36,12 @@ contract L1ZkTokenRuntimeDeployment {
     }
 }
 
-abstract contract BridgedZkMigrationUpgradeTest is Test {
+abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     struct SystemUnderTest {
-        BridgedStandardErc20Migration bridgedToken;
+        BridgedStandardErc20V2 bridgedToken;
         IL1ZkToken governanceToken;
         UpgradeableBeacon beacon;
-        BridgedStandardErc20Migration implementation;
+        BridgedStandardErc20V2 implementation;
         PrepareBridgedZkMigrationUpgrade upgrade;
         address previousImplementation;
         string networkPrefix;
@@ -64,13 +65,6 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
     address internal holder;
     address internal spender;
 
-    function setUp() public virtual {
-        _setUpNetwork();
-        system = _fetchOrDeploySystem();
-        holder = makeAddr("migration holder");
-        spender = makeAddr("legacy allowance spender");
-    }
-
     function test_PreparingTheUpgradeLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
         assertEq(system.beacon.implementation(), system.previousImplementation);
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
@@ -80,6 +74,13 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
         assertEq(system.upgrade.beaconUpgradeTarget(), address(system.beacon));
         assertEq(system.upgrade.beaconOwner(), system.beacon.owner());
         assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
+    }
+
+    function setUp() public virtual {
+        _setUpNetwork();
+        system = _fetchOrDeploySystem();
+        holder = makeAddr("migration holder");
+        spender = makeAddr("legacy allowance spender");
     }
 
     function test_TheScriptedUpgradePreservesExistingHolderAndBridgeState() public {
@@ -185,13 +186,13 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
     }
 
     function test_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior() public {
-        BridgedStandardErc20Migration _otherToken = _deployAnotherProxyOnTheLiveBeacon();
+        BridgedStandardErc20V2 _otherToken = _deployAnotherProxyOnTheLiveBeacon();
         _otherToken.bridgeMint(holder, HOLDER_BALANCE);
 
         _grantMintingPermissionThenUpgradeBeacon();
 
         assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE);
-        vm.expectRevert(BridgedStandardErc20Migration.BridgedStandardErc20Migration__NotBridgedZkToken.selector);
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__NotBridgedZkToken.selector);
         vm.prank(holder);
         _otherToken.migrateBalance(HOLDER_BALANCE);
 
@@ -215,8 +216,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
     }
 
     function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
-        BridgedStandardErc20Migration _wrongImplementation =
-            new BridgedStandardErc20Migration(makeAddr("different bridged proxy"), system.governanceToken);
+        BridgedStandardErc20V2 _wrongImplementation =
+            new BridgedStandardErc20V2(makeAddr("different bridged proxy"), system.governanceToken);
         _expectImplementationPreparationToRevert(
             address(_wrongImplementation),
             "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
@@ -248,6 +249,43 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
         });
     }
 
+    function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
+        if (block.chainid != _expectedChainId) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: expected chain ID ",
+                    vm.toString(_expectedChainId),
+                    " but fork returned ",
+                    vm.toString(block.chainid),
+                    "; check ",
+                    _networkPrefix,
+                    "_RPC_URL"
+                )
+            );
+        }
+    }
+
+    function _validateForkDependency(address _dependency, string memory _name, string memory _networkPrefix)
+        internal
+        view
+    {
+        if (_dependency.code.length == 0) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: ",
+                    _name,
+                    " has no code at ",
+                    vm.toString(_dependency),
+                    " on fork block ",
+                    vm.toString(block.number),
+                    "; check the configured address, fork block, and historical state support of ",
+                    _networkPrefix,
+                    "_RPC_URL"
+                )
+            );
+        }
+    }
+
     function _setUpNetwork() internal virtual;
 
     function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
@@ -259,6 +297,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
         address _beacon,
         string memory _networkPrefix
     ) internal returns (SystemUnderTest memory) {
+        _validateForkDependency(_bridgedToken, "bridged ZK proxy", _networkPrefix);
+        _validateForkDependency(_beacon, "shared beacon", _networkPrefix);
         IL1ZkToken _governanceToken = _deployL1ZkTokenBytecodeFixture();
         address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
@@ -278,7 +318,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
             );
         }
         return SystemUnderTest({
-            bridgedToken: BridgedStandardErc20Migration(_bridgedToken),
+            bridgedToken: BridgedStandardErc20V2(_bridgedToken),
             governanceToken: _governanceToken,
             beacon: UpgradeableBeacon(_beacon),
             implementation: _deployment.implementation(),
@@ -291,9 +331,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
     function _deployL1ZkTokenBytecodeFixture() internal returns (IL1ZkToken) {
         // Replace this helper with the actual L1ZkToken deployment script once its source is integrated.
         // For an already-deployed token, return its address and use its real role administrator in the grant helper.
-        string memory _runtimePath = "test/fixtures/L1ZkToken.runtime.hex";
-        bytes memory _runtime = vm.parseBytes(vm.readLine(_runtimePath));
-        vm.closeFile(_runtimePath);
+        bytes memory _runtime = vm.parseBytes(L1_ZK_TOKEN_RUNTIME);
         if (_runtime.length == 0) {
             revert(
                 "BridgedZkMigrationUpgradeTest: L1ZkToken runtime fixture is empty; regenerate the checked-in fixture"
@@ -356,9 +394,9 @@ abstract contract BridgedZkMigrationUpgradeTest is Test {
         }
     }
 
-    function _deployAnotherProxyOnTheLiveBeacon() internal returns (BridgedStandardErc20Migration) {
-        BridgedStandardErc20Migration _otherToken =
-            BridgedStandardErc20Migration(address(new BeaconProxy(address(system.beacon), "")));
+    function _deployAnotherProxyOnTheLiveBeacon() internal returns (BridgedStandardErc20V2) {
+        BridgedStandardErc20V2 _otherToken =
+            BridgedStandardErc20V2(address(new BeaconProxy(address(system.beacon), "")));
         // Initialize after construction because the live implementation decodes metadata through proxy callbacks.
         _otherToken.bridgeInitialize(
             keccak256("unrelated bridged token"),
@@ -376,6 +414,7 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", FORK_BLOCK);
+        _validateForkChainId(1, "MAINNET");
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -394,6 +433,7 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", FORK_BLOCK);
+        _validateForkChainId(11_155_111, "SEPOLIA");
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
