@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+// solhint-disable reason-string, gas-custom-errors
 import {IAccessControl} from "@openzeppelin/contracts-v4/access/IAccessControl.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
@@ -49,10 +50,9 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
 
     function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
 
-    function _validateImplementationBytecode(
-        DeploymentParams memory _params,
-        BridgedStandardErc20V2 _implementation
-    ) internal {
+    function _validateImplementationBytecode(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation)
+        internal
+    {
         // Simulation-only reference: never broadcast this deployment or include it in governance calldata.
         // Comparing runtime code also rejects proxies that forward the correct immutable getters.
         BridgedStandardErc20V2 _reference =

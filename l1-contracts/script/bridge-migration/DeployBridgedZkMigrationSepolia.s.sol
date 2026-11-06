@@ -21,4 +21,3 @@ contract DeployBridgedZkMigrationSepolia is DeployBridgedZkMigration {
         });
     }
 }
-

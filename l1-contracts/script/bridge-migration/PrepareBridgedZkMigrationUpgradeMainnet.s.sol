@@ -26,4 +26,3 @@ contract PrepareBridgedZkMigrationUpgradeMainnet is PrepareBridgedZkMigrationUpg
         return BridgedStandardErc20V2(vm.envAddress("MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION"));
     }
 }
-

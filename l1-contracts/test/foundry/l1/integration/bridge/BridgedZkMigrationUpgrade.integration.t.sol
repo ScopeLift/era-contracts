@@ -162,27 +162,30 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE);
     }
 
-    function test_BridgeMintingStillCreatesLegacyBalancesThatHoldersCanMigrate() public {
+    function test_BridgeMintingCreatesGovernanceBalancesThatCannotBeBurnedThroughTheLegacyBridge() public {
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
         address _nativeTokenVault = system.bridgedToken.nativeTokenVault();
 
         // Exercise the token boundary used by the real vault; cross-chain message proofs are outside this suite.
         vm.prank(_nativeTokenVault);
         system.bridgedToken.bridgeMint(holder, HOLDER_BALANCE);
 
-        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE);
-        assertEq(system.governanceToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
 
+        // Governance-only holders have no legacy tokens for the unchanged bridge burn to consume.
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
         vm.prank(_nativeTokenVault);
-        system.bridgedToken.bridgeBurn(holder, HOLDER_BALANCE / 2);
-        vm.prank(holder);
-        system.bridgedToken.migrateBalance(HOLDER_BALANCE / 2);
+        system.bridgedToken.bridgeBurn(holder, HOLDER_BALANCE);
 
         assertEq(system.bridgedToken.balanceOf(holder), 0);
         assertEq(system.bridgedToken.totalSupply(), _legacySupply);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE / 2);
-        assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE / 2);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
     }
 
     function test_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior() public {

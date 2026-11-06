@@ -26,4 +26,3 @@ contract PrepareBridgedZkMigrationUpgradeSepolia is PrepareBridgedZkMigrationUpg
         return BridgedStandardErc20V2(vm.envAddress("SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION"));
     }
 }
-

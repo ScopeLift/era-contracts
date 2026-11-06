@@ -6,7 +6,9 @@ dry runs. Fork testing uses Ethereum Foundry (`forge`), not EraVM mode.
 The implementation is configured by constructor immutables. Its initializers are disabled, and the
 existing bridged token must **not** be initialized or have its metadata reinitialized during this upgrade.
 
-This branch adds `migrateBalance` only. Bridging still mints and burns the legacy token as before.
+After activation, ZK bridge mints issue L1 governance tokens directly. Existing legacy balances can
+be exchanged through `migrateBalance`. Bridge burns still consume legacy tokens, so holders with
+only governance tokens cannot bridge those balances back through the legacy bridge.
 
 ## Configuration
 
