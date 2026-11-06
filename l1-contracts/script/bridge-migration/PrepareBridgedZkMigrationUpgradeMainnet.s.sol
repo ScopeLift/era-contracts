@@ -13,13 +13,14 @@ contract PrepareBridgedZkMigrationUpgradeMainnet is PrepareBridgedZkMigrationUpg
     }
 
     function _getDeploymentParams() internal view override returns (DeploymentParams memory) {
-        return DeploymentParams({
-            chainId: 1,
-            bridgedZkToken: BridgedStandardERC20(0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5),
-            beacon: UpgradeableBeacon(0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A),
-            expectedImplementation: 0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49,
-            l1ZkToken: IL1ZkToken(vm.envAddress("MAINNET_L1_ZK_TOKEN"))
-        });
+        return
+            DeploymentParams({
+                chainId: 1,
+                bridgedZkToken: BridgedStandardERC20(0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5),
+                beacon: UpgradeableBeacon(0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A),
+                expectedImplementation: 0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49,
+                l1ZkToken: IL1ZkToken(vm.envAddress("MAINNET_L1_ZK_TOKEN"))
+            });
     }
 
     function _getImplementation() internal view override returns (BridgedStandardErc20V2) {

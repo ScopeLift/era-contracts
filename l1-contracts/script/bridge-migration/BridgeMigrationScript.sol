@@ -74,7 +74,9 @@ abstract contract BridgeMigrationScript is Script {
             revert("BridgeMigrationScript: the bridged token does not use the configured beacon; review its proxy");
         }
         if (_params.beacon.implementation() != _params.expectedImplementation) {
-            revert("BridgeMigrationScript: the beacon implementation has changed; review the upgrade before proceeding");
+            revert(
+                "BridgeMigrationScript: the beacon implementation has changed; review the upgrade before proceeding"
+            );
         }
         if (_params.beacon.owner() == address(0)) {
             revert("BridgeMigrationScript: the beacon has no owner and cannot be upgraded");
@@ -91,18 +93,18 @@ abstract contract BridgeMigrationScript is Script {
         _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
     }
 
-    function _validateImplementation(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation)
-        internal
-        view
-    {
+    function _validateImplementation(
+        DeploymentParams memory _params,
+        BridgedStandardErc20V2 _implementation
+    ) internal view {
         if (address(_implementation).code.length == 0) {
             revert(
                 "BridgeMigrationScript: migration implementation has no code; deploy it before preparing the upgrade"
             );
         }
         if (
-            _implementation.BRIDGED_ZK_TOKEN() != address(_params.bridgedZkToken)
-                || address(_implementation.L1_ZK_TOKEN()) != address(_params.l1ZkToken)
+            _implementation.BRIDGED_ZK_TOKEN() != address(_params.bridgedZkToken) ||
+            address(_implementation.L1_ZK_TOKEN()) != address(_params.l1ZkToken)
         ) {
             revert(
                 "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"

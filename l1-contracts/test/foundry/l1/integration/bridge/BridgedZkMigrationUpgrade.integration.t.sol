@@ -6,9 +6,7 @@ import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.s
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
-import {
-    TransparentUpgradeableProxy
-} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
+import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {L1ZkTokenFixture} from "test/fixtures/L1ZkTokenFixture.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
@@ -18,12 +16,8 @@ import {DeployBridgedZkMigration} from "script/bridge-migration/DeployBridgedZkM
 import {DeployBridgedZkMigrationMainnet} from "script/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
 import {DeployBridgedZkMigrationSepolia} from "script/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
 import {PrepareBridgedZkMigrationUpgrade} from "script/bridge-migration/PrepareBridgedZkMigrationUpgrade.s.sol";
-import {
-    PrepareBridgedZkMigrationUpgradeMainnet
-} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
-import {
-    PrepareBridgedZkMigrationUpgradeSepolia
-} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
+import {PrepareBridgedZkMigrationUpgradeMainnet} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
+import {PrepareBridgedZkMigrationUpgradeSepolia} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
 
 // Test-only creation code installs the checked-in runtime as an ordinary CREATE deployment.
 // This does not exercise the token's original constructor; replace it with the actual L1ZkToken
@@ -202,8 +196,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         _otherToken.bridgeMint(holder, HOLDER_BALANCE);
         _otherToken.bridgeBurn(holder, HOLDER_BALANCE / 2);
 
-        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE * 3 / 2);
-        assertEq(_otherToken.totalSupply(), HOLDER_BALANCE * 3 / 2);
+        assertEq(_otherToken.balanceOf(holder), (HOLDER_BALANCE * 3) / 2);
+        assertEq(_otherToken.totalSupply(), (HOLDER_BALANCE * 3) / 2);
         assertEq(system.governanceToken.balanceOf(holder), 0);
         assertEq(system.governanceToken.totalSupply(), 0);
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(_otherToken)));
@@ -219,8 +213,10 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
-        BridgedStandardErc20V2 _wrongImplementation =
-            new BridgedStandardErc20V2(makeAddr("different bridged proxy"), system.governanceToken);
+        BridgedStandardErc20V2 _wrongImplementation = new BridgedStandardErc20V2(
+            makeAddr("different bridged proxy"),
+            system.governanceToken
+        );
         _expectImplementationPreparationToRevert(
             address(_wrongImplementation),
             "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
@@ -240,16 +236,17 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function _readLegacyState() internal view returns (LegacyState memory) {
-        return LegacyState({
-            name: system.bridgedToken.name(),
-            symbol: system.bridgedToken.symbol(),
-            decimals: system.bridgedToken.decimals(),
-            originToken: system.bridgedToken.originToken(),
-            nativeTokenVault: system.bridgedToken.nativeTokenVault(),
-            l2Bridge: system.bridgedToken.l2Bridge(),
-            assetId: system.bridgedToken.assetId(),
-            totalSupply: system.bridgedToken.totalSupply()
-        });
+        return
+            LegacyState({
+                name: system.bridgedToken.name(),
+                symbol: system.bridgedToken.symbol(),
+                decimals: system.bridgedToken.decimals(),
+                originToken: system.bridgedToken.originToken(),
+                nativeTokenVault: system.bridgedToken.nativeTokenVault(),
+                l2Bridge: system.bridgedToken.l2Bridge(),
+                assetId: system.bridgedToken.assetId(),
+                totalSupply: system.bridgedToken.totalSupply()
+            });
     }
 
     function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
@@ -268,10 +265,11 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         }
     }
 
-    function _validateForkDependency(address _dependency, string memory _name, string memory _networkPrefix)
-        internal
-        view
-    {
+    function _validateForkDependency(
+        address _dependency,
+        string memory _name,
+        string memory _networkPrefix
+    ) internal view {
         if (_dependency.code.length == 0) {
             revert(
                 string.concat(
@@ -320,15 +318,16 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
                 "BridgedZkMigrationUpgradeTest: fixture admin cannot grant the minter role; review token initialization"
             );
         }
-        return SystemUnderTest({
-            bridgedToken: BridgedStandardErc20V2(_bridgedToken),
-            governanceToken: _governanceToken,
-            beacon: UpgradeableBeacon(_beacon),
-            implementation: _deployment.implementation(),
-            upgrade: _upgrade,
-            previousImplementation: _previousImplementation,
-            networkPrefix: _networkPrefix
-        });
+        return
+            SystemUnderTest({
+                bridgedToken: BridgedStandardErc20V2(_bridgedToken),
+                governanceToken: _governanceToken,
+                beacon: UpgradeableBeacon(_beacon),
+                implementation: _deployment.implementation(),
+                upgrade: _upgrade,
+                previousImplementation: _previousImplementation,
+                networkPrefix: _networkPrefix
+            });
     }
 
     function _deployL1ZkTokenBytecodeFixture() internal returns (IL1ZkToken) {
@@ -373,8 +372,9 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function _executePreparedMinterGrant() internal {
-        (bool _success, bytes memory _returnData) =
-            system.upgrade.roleGrantTarget().call(system.upgrade.roleGrantCalldata());
+        (bool _success, bytes memory _returnData) = system.upgrade.roleGrantTarget().call(
+            system.upgrade.roleGrantCalldata()
+        );
         if (!_success) {
             revert(
                 string.concat("BridgedZkMigrationUpgradeTest: prepared minter grant failed: ", vm.toString(_returnData))
@@ -391,21 +391,26 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         if (!_success) {
             revert(
                 string.concat(
-                    "BridgedZkMigrationUpgradeTest: prepared beacon upgrade failed: ", vm.toString(_returnData)
+                    "BridgedZkMigrationUpgradeTest: prepared beacon upgrade failed: ",
+                    vm.toString(_returnData)
                 )
             );
         }
     }
 
     function _deployAnotherProxyOnTheLiveBeacon() internal returns (BridgedStandardErc20V2) {
-        BridgedStandardErc20V2 _otherToken =
-            BridgedStandardErc20V2(address(new BeaconProxy(address(system.beacon), "")));
+        BridgedStandardErc20V2 _otherToken = BridgedStandardErc20V2(
+            address(new BeaconProxy(address(system.beacon), ""))
+        );
         // Initialize after construction because the live implementation decodes metadata through proxy callbacks.
         _otherToken.bridgeInitialize(
             keccak256("unrelated bridged token"),
             makeAddr("unrelated origin token"),
             DataEncoding.encodeTokenData(
-                block.chainid, abi.encode("Other Token"), abi.encode("OTHER"), abi.encode(uint8(18))
+                block.chainid,
+                abi.encode("Other Token"),
+                abi.encode("OTHER"),
+                abi.encode(uint8(18))
             )
         );
         return _otherToken;
@@ -421,13 +426,14 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
-        return _deployAndPrepareSystem(
-            new DeployBridgedZkMigrationMainnet(),
-            new PrepareBridgedZkMigrationUpgradeMainnet(),
-            0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5,
-            0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A,
-            "MAINNET"
-        );
+        return
+            _deployAndPrepareSystem(
+                new DeployBridgedZkMigrationMainnet(),
+                new PrepareBridgedZkMigrationUpgradeMainnet(),
+                0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5,
+                0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A,
+                "MAINNET"
+            );
     }
 }
 
@@ -440,12 +446,13 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
-        return _deployAndPrepareSystem(
-            new DeployBridgedZkMigrationSepolia(),
-            new PrepareBridgedZkMigrationUpgradeSepolia(),
-            0x2569600E58850a0AaD61F7Dd2569516C3d909521,
-            0xdc02065eFB949dd1a05b999E20aC005FA45D38aF,
-            "SEPOLIA"
-        );
+        return
+            _deployAndPrepareSystem(
+                new DeployBridgedZkMigrationSepolia(),
+                new PrepareBridgedZkMigrationUpgradeSepolia(),
+                0x2569600E58850a0AaD61F7Dd2569516C3d909521,
+                0xdc02065eFB949dd1a05b999E20aC005FA45D38aF,
+                "SEPOLIA"
+            );
     }
 }

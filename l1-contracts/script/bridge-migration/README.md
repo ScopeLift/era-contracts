@@ -12,8 +12,8 @@ only governance tokens cannot bridge those balances back through the legacy brid
 
 ## Configuration
 
-| Network | Bridged ZK proxy | Shared beacon | Expected current implementation |
-| --- | --- | --- | --- |
+| Network | Bridged ZK proxy                             | Shared beacon                                | Expected current implementation              |
+| ------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
 | Mainnet | `0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5` | `0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A` | `0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49` |
 | Sepolia | `0x2569600E58850a0AaD61F7Dd2569516C3d909521` | `0xdc02065eFB949dd1a05b999E20aC005FA45D38aF` | `0x0C292f401c5dD61349FBd5729A5FDfDcd11D5648` |
 

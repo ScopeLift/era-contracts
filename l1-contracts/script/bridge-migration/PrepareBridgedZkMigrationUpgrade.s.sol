@@ -50,13 +50,16 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
 
     function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
 
-    function _validateImplementationBytecode(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation)
-        internal
-    {
+    function _validateImplementationBytecode(
+        DeploymentParams memory _params,
+        BridgedStandardErc20V2 _implementation
+    ) internal {
         // Simulation-only reference: never broadcast this deployment or include it in governance calldata.
         // Comparing runtime code also rejects proxies that forward the correct immutable getters.
-        BridgedStandardErc20V2 _reference =
-            new BridgedStandardErc20V2(address(_params.bridgedZkToken), _params.l1ZkToken);
+        BridgedStandardErc20V2 _reference = new BridgedStandardErc20V2(
+            address(_params.bridgedZkToken),
+            _params.l1ZkToken
+        );
         if (address(_implementation).codehash != address(_reference).codehash) {
             revert(
                 "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "
