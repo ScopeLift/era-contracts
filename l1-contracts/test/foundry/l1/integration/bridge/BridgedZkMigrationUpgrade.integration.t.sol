@@ -12,12 +12,12 @@ import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
-import {DeployBridgedZkMigration} from "script/bridge-migration/DeployBridgedZkMigration.s.sol";
-import {DeployBridgedZkMigrationMainnet} from "script/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
-import {DeployBridgedZkMigrationSepolia} from "script/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
-import {PrepareBridgedZkMigrationUpgrade} from "script/bridge-migration/PrepareBridgedZkMigrationUpgrade.s.sol";
-import {PrepareBridgedZkMigrationUpgradeMainnet} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
-import {PrepareBridgedZkMigrationUpgradeSepolia} from "script/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
+import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
+import {DeployBridgedZkMigrationMainnet} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
+import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
+import {PrepareBridgedZkMigrationUpgrade} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgrade.s.sol";
+import {PrepareBridgedZkMigrationUpgradeMainnet} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
+import {PrepareBridgedZkMigrationUpgradeSepolia} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
 
 // Test-only creation code installs the checked-in runtime as an ordinary CREATE deployment.
 // This does not exercise the token's original constructor; replace it with the actual L1ZkToken

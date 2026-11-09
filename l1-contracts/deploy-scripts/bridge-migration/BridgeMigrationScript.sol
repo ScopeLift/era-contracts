@@ -89,7 +89,6 @@ abstract contract BridgeMigrationScript is Script {
                 "BridgeMigrationScript: the L1 token is not initialized; initialize it before deploying the migration"
             );
         }
-        // Check the access-control interface before producing governance calldata.
         _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
     }
 
