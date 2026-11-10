@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
 import {IERC20Upgradeable} from "@openzeppelin/contracts-upgradeable-v4/token/ERC20/IERC20Upgradeable.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
@@ -69,11 +70,11 @@ contract Constructor is BridgedStandardErc20V2Test {
         assertEq(token.allowance(_holder, _spender), _allowance);
     }
 
-    function testFuzz_ConfiguresTheBridgedZkProxy(address _bridgedZkToken) public {
-        _assumeNonZeroTokenAccount(_bridgedZkToken);
-        vm.assume(_bridgedZkToken != address(governanceToken));
-        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(_bridgedZkToken, governanceToken);
-        assertEq(_implementation.BRIDGED_ZK_TOKEN(), _bridgedZkToken);
+    function testFuzz_ConfiguresTheBridgedZkProxy(bytes32 _salt) public {
+        uint8 _decimals = IERC20Metadata(address(governanceToken)).decimals();
+        BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals(abi.encode(_decimals), _salt);
+        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(address(_legacyToken), governanceToken);
+        assertEq(_implementation.BRIDGED_ZK_TOKEN(), address(_legacyToken));
     }
 
     function testFuzz_ConfiguresTheL1GovernanceToken(address _governanceToken) public {
@@ -94,6 +95,13 @@ contract Constructor is BridgedStandardErc20V2Test {
         new BridgedStandardErc20V2(address(0), governanceToken);
     }
 
+    function testFuzz_RevertIf_TheBridgedZkProxyHasNoCode(address _bridgedZkToken) public {
+        _assumeNonZeroTokenAccount(_bridgedZkToken);
+        vm.assume(_bridgedZkToken.code.length == 0);
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidBridgedZkToken.selector);
+        new BridgedStandardErc20V2(_bridgedZkToken, governanceToken);
+    }
+
     function test_RevertIf_TheGovernanceTokenIsZero() public {
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
         new BridgedStandardErc20V2(address(token), IL1ZkToken(address(0)));
@@ -109,6 +117,46 @@ contract Constructor is BridgedStandardErc20V2Test {
     function test_RevertIf_TheGovernanceTokenIsTheLegacyProxy() public {
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
         new BridgedStandardErc20V2(address(token), IL1ZkToken(address(token)));
+    }
+
+    function testFuzz_RevertIf_TheTokenDecimalsDoNotMatch(uint8 _legacyDecimals, bytes32 _salt) public {
+        uint8 _governanceDecimals = IERC20Metadata(address(governanceToken)).decimals();
+        _legacyDecimals = uint8(_bound(_legacyDecimals, 0, type(uint8).max - 1));
+        if (_legacyDecimals >= _governanceDecimals) {
+            _legacyDecimals += 1;
+        }
+        BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals(abi.encode(_legacyDecimals), _salt);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                BridgedStandardErc20V2.BridgedStandardErc20V2__DecimalsMismatch.selector,
+                _legacyDecimals,
+                _governanceDecimals
+            )
+        );
+        new BridgedStandardErc20V2(address(_legacyToken), governanceToken);
+    }
+
+    function test_RevertIf_TheLegacyDecimalsCannotBeRead() public {
+        BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals("", bytes32(0));
+        vm.expectRevert();
+        new BridgedStandardErc20V2(address(_legacyToken), governanceToken);
+    }
+
+    function _deployLegacyTokenWithEncodedDecimals(
+        bytes memory _encodedDecimals,
+        bytes32 _salt
+    ) internal returns (BridgedStandardErc20V2) {
+        BridgedStandardErc20V2 _legacyToken = BridgedStandardErc20V2(
+            address(new BeaconProxy{salt: _salt}(address(beacon), ""))
+        );
+        bytes memory _data = DataEncoding.encodeTokenData(
+            block.chainid,
+            abi.encode("ZK"),
+            abi.encode("ZK"),
+            _encodedDecimals
+        );
+        _legacyToken.bridgeInitialize(bytes32(uint256(3)), address(0x7890), _data);
+        return _legacyToken;
     }
 }
 
