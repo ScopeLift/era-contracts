@@ -94,6 +94,32 @@ This beacon serves other bridged tokens too. Only the configured ZK proxy may mi
 also exercise another proxy on the same beacon. After execution verify the beacon implementation,
 proxy immutables, minter role, and preserved token metadata, supply, balances, and allowances.
 
+## Local withdrawal integration tests
+
+From the repository root, run:
+
+```sh
+cd l1-contracts
+forge test --match-path '**/EraEthereumWithdrawals.integration.t.sol' -vv
+```
+
+The local suite runs production bridge contracts for Ethereum and Era in one EVM, switching chain IDs
+only when delivering messages. Its messenger records the actual Era withdrawal payload, and its test
+chain records the actual Bridgehub return request. The helpers deliver those bytes to the real receiving
+router and vault; they do not mint tokens or simulate recipient payouts. Proof acceptance and message
+delivery are emulated, so this suite does not test rollup batch execution, Merkle proofs, or live settlement.
+
+The tests cover direct ZK payouts into `L1ZkToken`, ordinary non-ZK minting through the same upgraded
+beacon, rejection of non-ZK balance migration, and return of both existing legacy ZK and non-ZK balances
+to their original Era tokens. They also check that governance-only holders cannot return the original
+Era-ZK asset, failed governance mints can be retried after permission is granted, and finalized withdrawals
+cannot be replayed. Legacy balances and their Era escrow backing are created through real pre-upgrade
+withdrawals rather than injected into storage.
+
+This preserves legacy return bridging; it does not prohibit depositing `L1ZkToken` as a separately
+registered Ethereum-origin asset. The suite is included in the ordinary `test:foundry` command and
+requires no RPC endpoints.
+
 ## Fork integration tests
 
 ```sh
@@ -111,7 +137,11 @@ The equivalent direct invocation is
 The suite forks each named network at its pinned block, executes the real deployment and calldata generation
 concretes, and applies their calldata as the authorized token administrator and beacon owner. This
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
-approval or timelocks.
+approval or timelocks. Withdrawal checks discover the existing vault, router, and nullifier from the
+bridged-ZK proxy and finalize through those deployed contracts. Only the exact message-inclusion
+approval is mocked. A non-ZK proxy is registered through the real vault and uses the same upgraded
+beacon. These checks verify Ethereum payout wiring; the local suite verifies receipt of return transfers
+on Era. Neither suite generates a live cross-chain proof.
 
 **Temporary L1 token dependency:** the unit and fork tests share the deployment helper in
 `test/fixtures/L1ZkTokenFixture.sol`. It creates an implementation with the checked-in token runtime

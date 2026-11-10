@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {Test} from "forge-std/Test.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
-import {L1ZkTokenFixture} from "test/fixtures/L1ZkTokenFixture.sol";
+import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
+import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
+import {IAssetRouterBase} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
+import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
+import {FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
+import {IBridgehub} from "contracts/bridgehub/IBridgehub.sol";
 import {
     MAINNET_BRIDGED_ZK_MIGRATION_FORK_BLOCK,
     SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK
 } from "contracts/common/Config.sol";
+import {L2Message} from "contracts/common/Messaging.sol";
+import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationNetworkConfig} from "deploy-scripts/bridge-migration/BridgeMigrationNetworkConfig.sol";
 import {BridgeMigrationScript} from "deploy-scripts/bridge-migration/BridgeMigrationScript.sol";
@@ -30,7 +37,12 @@ import {GenerateBridgedZkMigrationUpgradeCalldata} from "deploy-scripts/bridge-m
 import {GenerateBridgedZkMigrationUpgradeCalldataMainnet} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataSepolia} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol";
 
-abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
+abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
+    // Thrown when a pinned fork no longer matches the expected bridge configuration.
+    error BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge(bytes32 dependency);
+    // Thrown when a withdrawal test cannot establish its starting state.
+    error BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+
     struct SystemUnderTest {
         BridgedStandardErc20V2 bridgedToken;
         IL1ZkToken governanceToken;
@@ -38,6 +50,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         BridgedStandardErc20V2 implementation;
         GenerateBridgedZkMigrationUpgradeCalldata upgrade;
         address previousImplementation;
+        string networkPrefix;
     }
 
     struct LegacyState {
@@ -51,10 +64,23 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         uint256 totalSupply;
     }
 
+    struct DeployedBridge {
+        L1NativeTokenVault vault;
+        L1AssetRouter router;
+        L1Nullifier nullifier;
+        IBridgehub bridgehub;
+        uint256 eraChainId;
+        bytes32 zkAssetId;
+    }
+
     uint256 internal constant HOLDER_BALANCE = 1_000 ether;
     uint256 internal constant HOLDER_ALLOWANCE = 75 ether;
+    // Synthetic transport data is approved only at the exact Bridgehub proof call below.
+    uint256 internal constant WITHDRAWAL_BATCH_NUMBER = type(uint64).max;
 
     SystemUnderTest internal system;
+    DeployedBridge internal deployedBridge;
+    address internal eraSender;
     address internal holder;
     address internal spender;
 
@@ -79,6 +105,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     function setUp() public virtual {
         _setUpNetwork();
         system = _fetchOrDeploySystem();
+        deployedBridge = _discoverDeployedBridge();
+        eraSender = makeAddr("Era withdrawal sender");
         holder = makeAddr("migration holder");
         spender = makeAddr("legacy allowance spender");
     }
@@ -166,32 +194,72 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE);
     }
 
-    function test_BridgeMintingCreatesGovernanceBalancesThatCannotBeBurnedThroughTheLegacyBridge() public {
+    function test_FinalizingAnEraZkWithdrawalMintsGovernanceTokensThroughTheDeployedVault() public {
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _legacyBalance = system.bridgedToken.balanceOf(holder);
+        uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
         uint256 _governanceSupply = system.governanceToken.totalSupply();
-        address _nativeTokenVault = system.bridgedToken.nativeTokenVault();
+        uint256 _chainBalance = deployedBridge.vault.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId);
 
-        // Exercise the token boundary used by the real vault; cross-chain message proofs are outside this suite.
-        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
-        emit IBridgedStandardToken.BridgeMint(holder, HOLDER_BALANCE);
-        vm.prank(_nativeTokenVault);
-        system.bridgedToken.bridgeMint(holder, HOLDER_BALANCE);
+        _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "", 0);
 
-        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.balanceOf(holder), _legacyBalance);
         assertEq(system.bridgedToken.totalSupply(), _legacySupply);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.balanceOf(holder), _governanceBalance + HOLDER_BALANCE);
         assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
+        assertEq(deployedBridge.vault.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId), _chainBalance);
+        assertTrue(
+            deployedBridge.nullifier.isWithdrawalFinalized(deployedBridge.eraChainId, WITHDRAWAL_BATCH_NUMBER, 0)
+        );
+    }
 
-        // Governance-only holders have no legacy tokens for the unchanged bridge burn to consume.
-        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
-        vm.prank(_nativeTokenVault);
-        system.bridgedToken.bridgeBurn(holder, HOLDER_BALANCE);
+    function test_FinalizingAnotherEraAssetPreservesItsLegacyTokensAfterTheSharedBeaconUpgrade() public {
+        address _originToken = makeAddr("fork Era native non-ZK token");
+        bytes32 _assetId = DataEncoding.encodeNTVAssetId(deployedBridge.eraChainId, _originToken);
+        bytes memory _metadata = DataEncoding.encodeTokenData(
+            deployedBridge.eraChainId,
+            abi.encode("Other Era Token"),
+            abi.encode("OTHER"),
+            abi.encode(uint8(18))
+        );
+        address _expectedToken = deployedBridge.vault.calculateCreate2TokenAddress(
+            deployedBridge.eraChainId,
+            _originToken
+        );
+        if (deployedBridge.vault.tokenAddress(_assetId) != address(0) || _expectedToken.code.length != 0) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+        }
 
-        assertEq(system.bridgedToken.balanceOf(holder), 0);
-        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
-        assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
+        // Finalize before the upgrade so the real vault deploys and registers the legacy proxy.
+        _finalizeEraWithdrawal(_assetId, _originToken, HOLDER_BALANCE, _metadata, 0);
+        BridgedStandardErc20V2 _otherToken = BridgedStandardErc20V2(deployedBridge.vault.tokenAddress(_assetId));
+        _validateRegisteredEraToken(deployedBridge, _otherToken, _assetId, _originToken);
+        if (address(_otherToken) != _expectedToken || _otherToken.balanceOf(holder) != HOLDER_BALANCE) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+        }
+
+        _grantMintingPermissionThenUpgradeBeacon();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
+        uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
+        uint256 _chainBalance = deployedBridge.vault.chainBalance(deployedBridge.eraChainId, _assetId);
+        _finalizeEraWithdrawal(_assetId, _originToken, HOLDER_BALANCE, _metadata, 1);
+
+        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE * 2);
+        assertEq(_otherToken.totalSupply(), HOLDER_BALANCE * 2);
+        assertEq(system.governanceToken.balanceOf(holder), _governanceBalance);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply);
+        assertEq(deployedBridge.vault.chainBalance(deployedBridge.eraChainId, _assetId), _chainBalance);
+        assertTrue(
+            deployedBridge.nullifier.isWithdrawalFinalized(deployedBridge.eraChainId, WITHDRAWAL_BATCH_NUMBER, 1)
+        );
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(_otherToken)));
+
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__NotBridgedZkToken.selector);
+        vm.prank(holder);
+        _otherToken.migrateBalance(HOLDER_BALANCE);
+        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE * 2);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply);
     }
 
     function testFuzz_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior(
@@ -288,16 +356,75 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
             });
     }
 
-    function _validateForkChainId(BridgeMigrationNetworkConfig.NetworkConfig memory _config) internal view {
-        if (block.chainid != _config.chainId) {
+    // Resolves and validates the deployed bridge connected to the existing ZK proxy.
+    function _discoverDeployedBridge() internal view returns (DeployedBridge memory _bridge) {
+        _bridge.vault = L1NativeTokenVault(payable(system.bridgedToken.nativeTokenVault()));
+        _validateForkDependency(address(_bridge.vault), "native token vault", system.networkPrefix);
+        _bridge.router = L1AssetRouter(address(_bridge.vault.ASSET_ROUTER()));
+        _bridge.nullifier = L1Nullifier(payable(address(_bridge.vault.L1_NULLIFIER())));
+        _validateForkDependency(address(_bridge.router), "asset router", system.networkPrefix);
+        _validateForkDependency(address(_bridge.nullifier), "nullifier", system.networkPrefix);
+        _bridge.bridgehub = _bridge.nullifier.BRIDGE_HUB();
+        _validateForkDependency(address(_bridge.bridgehub), "Bridgehub", system.networkPrefix);
+        _bridge.eraChainId = _bridge.router.ERA_CHAIN_ID();
+        _bridge.zkAssetId = DataEncoding.encodeNTVAssetId(_bridge.eraChainId, system.bridgedToken.originToken());
+
+        if (
+            address(_bridge.router.nativeTokenVault()) != address(_bridge.vault) ||
+            address(_bridge.nullifier.l1NativeTokenVault()) != address(_bridge.vault) ||
+            address(_bridge.nullifier.l1AssetRouter()) != address(_bridge.router) ||
+            address(_bridge.router.L1_NULLIFIER()) != address(_bridge.nullifier) ||
+            address(_bridge.router.BRIDGE_HUB()) != address(_bridge.bridgehub)
+        ) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("counterpart wiring");
+        }
+        if (
+            _bridge.eraChainId == 0 ||
+            _bridge.eraChainId == block.chainid ||
+            _bridge.vault.L1_CHAIN_ID() != block.chainid ||
+            _bridge.router.L1_CHAIN_ID() != block.chainid ||
+            address(_bridge.vault.bridgedTokenBeacon()) != address(system.beacon)
+        ) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("chain or beacon");
+        }
+        if (_bridge.vault.paused() || _bridge.router.paused() || _bridge.nullifier.paused()) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("bridge paused");
+        }
+        _validateRegisteredEraToken(_bridge, system.bridgedToken, _bridge.zkAssetId, system.bridgedToken.originToken());
+    }
+
+    // Verifies that an Era-origin proxy is controlled and registered by the deployed vault.
+    function _validateRegisteredEraToken(
+        DeployedBridge memory _bridge,
+        BridgedStandardErc20V2 _token,
+        bytes32 _assetId,
+        address _originToken
+    ) internal view {
+        bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
+        if (
+            _bridge.vault.tokenAddress(_assetId) != address(_token) ||
+            _bridge.vault.assetId(address(_token)) != _assetId ||
+            _bridge.vault.originChainId(_assetId) != _bridge.eraChainId ||
+            _bridge.router.assetHandlerAddress(_assetId) != address(_bridge.vault) ||
+            _token.assetId() != _assetId ||
+            _token.nativeTokenVault() != address(_bridge.vault) ||
+            _token.originToken() != _originToken ||
+            address(uint160(uint256(vm.load(address(_token), _beaconSlot)))) != address(system.beacon)
+        ) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("Era token registration");
+        }
+    }
+
+    function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
+        if (block.chainid != _expectedChainId) {
             revert(
                 string.concat(
                     "BridgedZkMigrationUpgradeTest: expected chain ID ",
-                    vm.toString(_config.chainId),
+                    vm.toString(_expectedChainId),
                     " but fork returned ",
                     vm.toString(block.chainid),
                     "; check ",
-                    _config.networkPrefix,
+                    _networkPrefix,
                     "_RPC_URL"
                 )
             );
@@ -324,6 +451,68 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
                 )
             );
         }
+    }
+
+    // Finalizes through the real deployed nullifier, router, vault and token implementation.
+    // Only this exact Bridgehub proof query is simulated; no L2 batch is actually proven.
+    function _finalizeEraWithdrawal(
+        bytes32 _assetId,
+        address _originToken,
+        uint256 _amount,
+        bytes memory _metadata,
+        uint256 _messageIndex
+    ) internal {
+        FinalizeL1DepositParams memory _params = FinalizeL1DepositParams({
+            chainId: deployedBridge.eraChainId,
+            l2BatchNumber: WITHDRAWAL_BATCH_NUMBER,
+            l2MessageIndex: _messageIndex,
+            l2Sender: L2_ASSET_ROUTER_ADDR,
+            l2TxNumberInBatch: 1,
+            message: abi.encodePacked(
+                IAssetRouterBase.finalizeDeposit.selector,
+                deployedBridge.eraChainId,
+                _assetId,
+                DataEncoding.encodeBridgeMintData({
+                    _originalCaller: eraSender,
+                    _remoteReceiver: holder,
+                    _originToken: _originToken,
+                    _amount: _amount,
+                    _erc20Metadata: _metadata
+                })
+            ),
+            merkleProof: new bytes32[](0)
+        });
+        if (
+            deployedBridge.nullifier.isWithdrawalFinalized(
+                _params.chainId,
+                _params.l2BatchNumber,
+                _params.l2MessageIndex
+            )
+        ) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+        }
+        bytes memory _proofCall = abi.encodeCall(
+            IBridgehub.proveL2MessageInclusion,
+            (
+                _params.chainId,
+                _params.l2BatchNumber,
+                _params.l2MessageIndex,
+                L2Message({
+                    txNumberInBatch: _params.l2TxNumberInBatch,
+                    sender: _params.l2Sender,
+                    data: _params.message
+                }),
+                _params.merkleProof
+            )
+        );
+        vm.mockCall(address(deployedBridge.bridgehub), _proofCall, abi.encode(true));
+        vm.expectCall(address(deployedBridge.bridgehub), _proofCall);
+        if (_assetId == deployedBridge.zkAssetId) {
+            vm.expectEmit(true, false, false, true, address(system.bridgedToken));
+            emit IBridgedStandardToken.BridgeMint(holder, _amount);
+        }
+        deployedBridge.nullifier.finalizeDeposit(_params);
+        vm.clearMockedCalls();
     }
 
     function _setUpNetwork() internal virtual;
@@ -375,7 +564,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
                 beacon: UpgradeableBeacon(_beacon),
                 implementation: _deployment.implementation(),
                 upgrade: _upgrade,
-                previousImplementation: _previousImplementation
+                previousImplementation: _previousImplementation,
+                networkPrefix: _networkPrefix
             });
     }
 
@@ -457,7 +647,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
 contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest, BridgeMigrationMainnetConfig {
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", MAINNET_BRIDGED_ZK_MIGRATION_FORK_BLOCK);
-        _validateForkChainId(_getNetworkConfig());
+        NetworkConfig memory _config = _getNetworkConfig();
+        _validateForkChainId(_config.chainId, _config.networkPrefix);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -473,7 +664,8 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
 contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest, BridgeMigrationSepoliaConfig {
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK);
-        _validateForkChainId(_getNetworkConfig());
+        NetworkConfig memory _config = _getNetworkConfig();
+        _validateForkChainId(_config.chainId, _config.networkPrefix);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
