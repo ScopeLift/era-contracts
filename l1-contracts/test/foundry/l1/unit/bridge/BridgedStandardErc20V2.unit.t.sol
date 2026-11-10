@@ -90,6 +90,23 @@ contract Constructor is BridgedStandardErc20V2Test {
         assertEq(address(_implementation.L1_ZK_TOKEN()), _governanceToken);
     }
 
+    function testFuzz_DisablesInitializersOnTheImplementation(
+        bytes32 _assetId,
+        address _originToken,
+        uint8 _decimals
+    ) public {
+        _assumeNonZeroTokenAccount(_originToken);
+        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(address(token), governanceToken);
+        bytes memory _data = DataEncoding.encodeTokenData(
+            block.chainid,
+            abi.encode("ZK"),
+            abi.encode("ZK"),
+            abi.encode(_decimals)
+        );
+        vm.expectRevert(bytes("Initializable: contract is already initialized"));
+        _implementation.bridgeInitialize(_assetId, _originToken, _data);
+    }
+
     function test_RevertIf_TheBridgedZkProxyIsZero() public {
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidBridgedZkToken.selector);
         new BridgedStandardErc20V2(address(0), governanceToken);
@@ -508,6 +525,13 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__NotBridgedZkToken.selector);
         vm.prank(_holder);
         otherToken.migrateBalance(_amount);
+    }
+
+    function testFuzz_RevertIf_TheImplementationIsCalledDirectly(address _caller, uint256 _amount) public {
+        BridgedStandardErc20V2 _implementation = BridgedStandardErc20V2(beacon.implementation());
+        vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__NotBridgedZkToken.selector);
+        vm.prank(_caller);
+        _implementation.migrateBalance(_amount);
     }
 
     function testFuzz_RevertIf_TheGovernanceMintFails(address _holder, uint256 _balance, uint256 _amount) public {
