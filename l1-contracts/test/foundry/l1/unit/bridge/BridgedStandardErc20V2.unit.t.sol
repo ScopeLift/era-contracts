@@ -412,6 +412,25 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
         _upgradeBeaconToV2Implementation();
     }
 
+    function _boundToRemainingGovernanceTokenSupply(uint256 _amount) internal view returns (uint256) {
+        return _bound(_amount, 0, GOVERNANCE_TOKEN_MAX_SUPPLY - governanceToken.totalSupply());
+    }
+
+    function _governanceMintUnauthorizedError() internal view returns (bytes memory) {
+        return
+            abi.encodePacked(
+                "AccessControl: account ",
+                Strings.toHexString(uint160(address(token)), 20),
+                " is missing role ",
+                Strings.toHexString(uint256(governanceToken.MINTER_ROLE()), 32)
+            );
+    }
+
+    function _mintGovernanceTokensToAccount(address _account, uint256 _amount) internal {
+        vm.prank(address(token));
+        governanceToken.mint(_account, _amount);
+    }
+
     function testFuzz_BurnsTheRequestedLegacyBalance(address _holder, uint256 _balance, uint256 _amount) public {
         _assumeNonZeroTokenAccount(_holder);
         _balance = _boundToRemainingGovernanceTokenSupply(_balance);
@@ -591,24 +610,5 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
         vm.prank(_holder);
         token.migrateBalance(_amount);
         assertEq(token.totalSupply(), _balance);
-    }
-
-    function _boundToRemainingGovernanceTokenSupply(uint256 _amount) internal view returns (uint256) {
-        return _bound(_amount, 0, GOVERNANCE_TOKEN_MAX_SUPPLY - governanceToken.totalSupply());
-    }
-
-    function _governanceMintUnauthorizedError() internal view returns (bytes memory) {
-        return
-            abi.encodePacked(
-                "AccessControl: account ",
-                Strings.toHexString(uint160(address(token)), 20),
-                " is missing role ",
-                Strings.toHexString(uint256(governanceToken.MINTER_ROLE()), 32)
-            );
-    }
-
-    function _mintGovernanceTokensToAccount(address _account, uint256 _amount) internal {
-        vm.prank(address(token));
-        governanceToken.mint(_account, _amount);
     }
 }
