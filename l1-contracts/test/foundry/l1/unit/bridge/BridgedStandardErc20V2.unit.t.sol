@@ -507,7 +507,7 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
         _balance = _boundToRemainingGovernanceTokenSupply(_balance);
         _amount = _bound(_amount, 0, _balance);
         token.bridgeMint(_holder, _balance);
-        vm.expectEmit(true, false, false, true, address(token));
+        vm.expectEmit(address(token));
         emit BridgedStandardErc20V2.BalanceMigrated(_holder, _amount);
         vm.prank(_holder);
         token.migrateBalance(_amount);
@@ -515,7 +515,7 @@ contract MigrateBalance is BridgedStandardErc20V2Test {
 
     function test_EmitsABalanceMigratedEventForAZeroAmount() public {
         address _holder = makeAddr("Holder without legacy tokens");
-        vm.expectEmit(true, false, false, true, address(token));
+        vm.expectEmit(address(token));
         emit BridgedStandardErc20V2.BalanceMigrated(_holder, 0);
         vm.prank(_holder);
         token.migrateBalance(0);
