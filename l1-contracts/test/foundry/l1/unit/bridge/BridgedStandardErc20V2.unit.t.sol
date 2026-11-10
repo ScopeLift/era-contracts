@@ -78,11 +78,7 @@ contract Constructor is BridgedStandardErc20V2Test {
     }
 
     function testFuzz_ConfiguresTheL1GovernanceToken(address _governanceToken) public {
-        // Etch only unused addresses outside the reserved precompile range.
-        _governanceToken = address(uint160(_bound(uint160(_governanceToken), 0x10000, type(uint160).max)));
-        vm.assume(_governanceToken != address(vm));
-        vm.assume(_governanceToken.code.length == 0);
-        vm.etch(_governanceToken, address(governanceToken).code);
+        _governanceToken = _etchGovernanceTokenAtUnusedAddress(_governanceToken);
         BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(
             address(token),
             IL1ZkToken(_governanceToken)
@@ -107,42 +103,52 @@ contract Constructor is BridgedStandardErc20V2Test {
         _implementation.bridgeInitialize(_assetId, _originToken, _data);
     }
 
-    function test_RevertIf_TheBridgedZkProxyIsZero() public {
+    function testFuzz_RevertIf_TheBridgedZkProxyIsZero(address _governanceToken) public {
+        _governanceToken = _etchGovernanceTokenAtUnusedAddress(_governanceToken);
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidBridgedZkToken.selector);
-        new BridgedStandardErc20V2(address(0), governanceToken);
+        new BridgedStandardErc20V2(address(0), IL1ZkToken(_governanceToken));
     }
 
-    function testFuzz_RevertIf_TheBridgedZkProxyHasNoCode(address _bridgedZkToken) public {
+    function testFuzz_RevertIf_TheBridgedZkProxyHasNoCode(address _bridgedZkToken, address _governanceToken) public {
+        _governanceToken = _etchGovernanceTokenAtUnusedAddress(_governanceToken);
         _assumeNonZeroTokenAccount(_bridgedZkToken);
         vm.assume(_bridgedZkToken.code.length == 0);
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidBridgedZkToken.selector);
-        new BridgedStandardErc20V2(_bridgedZkToken, governanceToken);
+        new BridgedStandardErc20V2(_bridgedZkToken, IL1ZkToken(_governanceToken));
     }
 
-    function test_RevertIf_TheGovernanceTokenIsZero() public {
+    function testFuzz_RevertIf_TheGovernanceTokenIsZero(address _bridgedZkToken) public {
+        _bridgedZkToken = _etchGovernanceTokenAtUnusedAddress(_bridgedZkToken);
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20V2(address(token), IL1ZkToken(address(0)));
+        new BridgedStandardErc20V2(_bridgedZkToken, IL1ZkToken(address(0)));
     }
 
-    function testFuzz_RevertIf_TheGovernanceTokenHasNoCode(address _governanceToken) public {
+    function testFuzz_RevertIf_TheGovernanceTokenHasNoCode(address _bridgedZkToken, address _governanceToken) public {
+        _bridgedZkToken = _etchGovernanceTokenAtUnusedAddress(_bridgedZkToken);
         _assumeNonZeroTokenAccount(_governanceToken);
         vm.assume(_governanceToken.code.length == 0);
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20V2(address(token), IL1ZkToken(_governanceToken));
+        new BridgedStandardErc20V2(_bridgedZkToken, IL1ZkToken(_governanceToken));
     }
 
-    function test_RevertIf_TheGovernanceTokenIsTheLegacyProxy() public {
+    function testFuzz_RevertIf_TheGovernanceTokenIsTheLegacyProxy(address _bridgedZkToken) public {
+        _bridgedZkToken = _etchGovernanceTokenAtUnusedAddress(_bridgedZkToken);
         vm.expectRevert(BridgedStandardErc20V2.BridgedStandardErc20V2__InvalidL1ZkToken.selector);
-        new BridgedStandardErc20V2(address(token), IL1ZkToken(address(token)));
+        new BridgedStandardErc20V2(_bridgedZkToken, IL1ZkToken(_bridgedZkToken));
     }
 
-    function testFuzz_RevertIf_TheTokenDecimalsDoNotMatch(uint8 _legacyDecimals, bytes32 _salt) public {
+    function testFuzz_RevertIf_TheTokenDecimalsDoNotMatch(
+        uint8 _legacyDecimals,
+        bytes32 _salt,
+        address _governanceToken
+    ) public {
         uint8 _governanceDecimals = IERC20Metadata(address(governanceToken)).decimals();
         _legacyDecimals = uint8(_bound(_legacyDecimals, 0, type(uint8).max - 1));
         if (_legacyDecimals >= _governanceDecimals) {
             _legacyDecimals += 1;
         }
         BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals(abi.encode(_legacyDecimals), _salt);
+        _governanceToken = _etchGovernanceTokenAtUnusedAddress(_governanceToken);
         vm.expectRevert(
             abi.encodeWithSelector(
                 BridgedStandardErc20V2.BridgedStandardErc20V2__DecimalsMismatch.selector,
@@ -150,13 +156,23 @@ contract Constructor is BridgedStandardErc20V2Test {
                 _governanceDecimals
             )
         );
-        new BridgedStandardErc20V2(address(_legacyToken), governanceToken);
+        new BridgedStandardErc20V2(address(_legacyToken), IL1ZkToken(_governanceToken));
     }
 
-    function test_RevertIf_TheLegacyDecimalsCannotBeRead() public {
-        BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals("", bytes32(0));
+    function testFuzz_RevertIf_TheLegacyDecimalsCannotBeRead(bytes32 _salt, address _governanceToken) public {
+        BridgedStandardErc20V2 _legacyToken = _deployLegacyTokenWithEncodedDecimals("", _salt);
+        _governanceToken = _etchGovernanceTokenAtUnusedAddress(_governanceToken);
         vm.expectRevert();
-        new BridgedStandardErc20V2(address(_legacyToken), governanceToken);
+        new BridgedStandardErc20V2(address(_legacyToken), IL1ZkToken(_governanceToken));
+    }
+
+    function _etchGovernanceTokenAtUnusedAddress(address _addressSeed) internal returns (address) {
+        // Etch only unused addresses outside the reserved precompile range.
+        _addressSeed = address(uint160(_bound(uint160(_addressSeed), 0x10000, type(uint160).max)));
+        vm.assume(_addressSeed != address(vm));
+        vm.assume(_addressSeed.code.length == 0);
+        vm.etch(_addressSeed, address(governanceToken).code);
+        return _addressSeed;
     }
 
     function _deployLegacyTokenWithEncodedDecimals(
