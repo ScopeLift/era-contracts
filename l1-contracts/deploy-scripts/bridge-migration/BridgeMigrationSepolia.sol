@@ -15,6 +15,9 @@ abstract contract BridgeMigrationSepolia is Script {
     address internal constant EXPECTED_IMPLEMENTATION = 0x0C292f401c5dD61349FBd5729A5FDfDcd11D5648;
 
     function _getSepoliaDeploymentParams() internal view returns (BridgeMigrationScript.DeploymentParams memory) {
+        if (block.chainid != CHAIN_ID) {
+            revert BridgeMigrationScript.BridgeMigrationScript__WrongNetwork(CHAIN_ID, block.chainid);
+        }
         return
             BridgeMigrationScript.DeploymentParams({
                 chainId: CHAIN_ID,

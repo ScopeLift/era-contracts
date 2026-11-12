@@ -213,8 +213,16 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function test_RevertIf_UpgradeCalldataGenerationRunsOnTheWrongNetwork() public {
-        vm.chainId(block.chainid + 1);
-        vm.expectRevert(bytes("BridgeMigrationScript: wrong network; select the concrete script for this chain"));
+        uint256 _expectedChainId = block.chainid;
+        uint256 _actualChainId = _expectedChainId + 1;
+        vm.chainId(_actualChainId);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                BridgeMigrationScript.BridgeMigrationScript__WrongNetwork.selector,
+                _expectedChainId,
+                _actualChainId
+            )
+        );
         system.upgrade.run();
 
         assertEq(system.beacon.implementation(), system.previousImplementation);

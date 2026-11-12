@@ -13,6 +13,7 @@ import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 
 abstract contract BridgeMigrationScript is Script {
     error BridgeMigrationScript__InvalidMinterRoleAdmin(address minterRoleAdmin, bytes32 requiredRole);
+    error BridgeMigrationScript__WrongNetwork(uint256 expectedChainId, uint256 actualChainId);
 
     struct DeploymentParams {
         uint256 chainId;
@@ -62,7 +63,7 @@ abstract contract BridgeMigrationScript is Script {
 
     function _validateDeploymentParams(DeploymentParams memory _params) internal view {
         if (block.chainid != _params.chainId) {
-            revert("BridgeMigrationScript: wrong network; select the concrete script for this chain");
+            revert BridgeMigrationScript__WrongNetwork(_params.chainId, block.chainid);
         }
         if (address(_params.bridgedZkToken).code.length == 0 || address(_params.beacon).code.length == 0) {
             revert("BridgeMigrationScript: bridged token or beacon has no code; check the network configuration");

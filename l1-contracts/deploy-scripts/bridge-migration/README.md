@@ -39,7 +39,8 @@ values. Scripts never read a signing key. RPC URLs are only needed for read-only
 - `MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION` / `SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION`: the address
   produced by the corresponding deployment, when generating upgrade calldata.
 
-The scripts check the chain ID, deployed dependencies, proxy beacon slot, expected old implementation,
+The shared network configs reject a wrong chain before reading any network-specific environment input.
+The scripts also check deployed dependencies, proxy beacon slot, expected old implementation,
 matching token decimals, and the new implementation's immutable configuration. An unexpected old
 implementation aborts the run; review that change before updating both network configurations.
 Calldata generation also compares the supplied implementation's entire runtime bytecode with this

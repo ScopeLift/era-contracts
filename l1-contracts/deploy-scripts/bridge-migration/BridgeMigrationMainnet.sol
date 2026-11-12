@@ -15,6 +15,9 @@ abstract contract BridgeMigrationMainnet is Script {
     address internal constant EXPECTED_IMPLEMENTATION = 0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49;
 
     function _getMainnetDeploymentParams() internal view returns (BridgeMigrationScript.DeploymentParams memory) {
+        if (block.chainid != CHAIN_ID) {
+            revert BridgeMigrationScript.BridgeMigrationScript__WrongNetwork(CHAIN_ID, block.chainid);
+        }
         return
             BridgeMigrationScript.DeploymentParams({
                 chainId: CHAIN_ID,
