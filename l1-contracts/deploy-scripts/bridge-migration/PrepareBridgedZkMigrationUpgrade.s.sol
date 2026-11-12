@@ -21,6 +21,19 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         DeploymentParams memory _params = _getDeploymentParams();
         _validateDeploymentParams(_params);
         BridgedStandardErc20V2 _implementation = _getImplementation();
+        _prepareUpgrade(_params, _implementation);
+    }
+
+    function run(BridgedStandardErc20V2 _implementation) public {
+        _validateTestOnlyExecution();
+        DeploymentParams memory _params = _getDeploymentParams();
+        _validateDeploymentParams(_params);
+        _prepareUpgrade(_params, _implementation);
+    }
+
+    function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
+
+    function _prepareUpgrade(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation) internal {
         _validateImplementation(_params, _implementation);
         _validateImplementationBytecode(_params, _implementation);
         _logDeploymentParams(_params);
@@ -47,8 +60,6 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         _log(string.concat("  Calldata: ", vm.toString(beaconUpgradeCalldata)));
         _log("Both calls have zero ETH value. No initializer or metadata reinitializer is needed.");
     }
-
-    function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
 
     function _validateImplementationBytecode(
         DeploymentParams memory _params,

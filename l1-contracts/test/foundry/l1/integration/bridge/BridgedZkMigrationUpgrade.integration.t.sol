@@ -38,7 +38,6 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         BridgedStandardErc20V2 implementation;
         PrepareBridgedZkMigrationUpgrade upgrade;
         address previousImplementation;
-        string networkPrefix;
     }
 
     struct LegacyState {
@@ -325,8 +324,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
                 beacon: UpgradeableBeacon(_beacon),
                 implementation: _deployment.implementation(),
                 upgrade: _upgrade,
-                previousImplementation: _previousImplementation,
-                networkPrefix: _networkPrefix
+                previousImplementation: _previousImplementation
             });
     }
 
@@ -357,13 +355,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function _expectImplementationPreparationToRevert(address _implementation, string memory _reason) internal {
-        // Keep every implementation-input rejection in one test: environment writes are process-global.
-        // Other tests use prepared outputs or reject the wrong network before reading this input.
-        string memory _inputName = string.concat(system.networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION");
-        vm.setEnv(_inputName, vm.toString(_implementation));
         vm.expectRevert(bytes(_reason));
-        system.upgrade.run();
-        vm.setEnv(_inputName, vm.toString(address(system.implementation)));
+        system.upgrade.run(BridgedStandardErc20V2(_implementation));
     }
 
     function _grantMintingPermissionThenUpgradeBeacon() internal {
