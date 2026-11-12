@@ -30,6 +30,8 @@ values. Scripts never read a signing key. RPC URLs are only needed for read-only
 
 - `MAINNET_RPC_URL` / `SEPOLIA_RPC_URL`: archive-capable Ethereum RPCs for the named Foundry aliases.
 - `MAINNET_L1_ZK_TOKEN` / `SEPOLIA_L1_ZK_TOKEN`: the initialized L1 governance-token proxy.
+- `MAINNET_MINTER_ROLE_ADMIN` / `SEPOLIA_MINTER_ROLE_ADMIN`: the nonzero address that will execute
+  the minter-role grant. Both scripts verify that it holds the role returned by `getRoleAdmin(MINTER_ROLE)`.
 - `MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION` / `SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION`: the address
   produced by the corresponding deployment, when preparing its upgrade.
 
@@ -65,8 +67,8 @@ The preparation script records no transactions. Its test-visible outputs contain
 implementation code hash and these ordered, zero-value calls:
 
 1. `roleGrantTarget` / `roleGrantCalldata`: call `grantRole(MINTER_ROLE, bridgedZkProxy)` on the L1 token.
-   The caller must hold `roleGrantAdminRole`, which is read from the token. Grant the role to the
-   **proxy**, never the implementation, and confirm `hasRole` before activating migration.
+   The caller is `roleGrantSender`, which is checked to hold the token's `roleGrantAdminRole`.
+   Grant the role to the **proxy**, never the implementation, and confirm `hasRole` before activating migration.
 2. `beaconUpgradeTarget` / `beaconUpgradeCalldata`: call `upgradeTo(implementation)` on the shared beacon
    through `beaconOwner`'s governance process. If one authorized executor controls both operations,
    include them in that order in its batch. Otherwise finalize the role grant first.
@@ -74,10 +76,11 @@ implementation code hash and these ordered, zero-value calls:
 The Mainnet owner is the ProtocolUpgradeHandler. These payloads are the leaf calls to include in the
 approved protocol upgrade, not transactions an ordinary deployment account can send. Submission,
 approval, proof generation, and timelock execution belong to the existing governance process.
-Verify the L1 token's identity and role administrator separately; compatible getters alone do not
-establish either. Immediately before governance execution, recheck the expected beacon implementation,
-new implementation code hash, and minter grant. Preparation-time checks are not embedded in the
-`upgradeTo` calldata and do not protect against state changes while an upgrade is awaiting approval.
+Verify the L1 token's identity and review how governance will execute calls from `roleGrantSender`.
+Immediately before governance execution, recheck the administrator's role membership, expected beacon
+implementation, new implementation code hash, and minter grant. Preparation-time checks are not
+embedded in the `upgradeTo` calldata and do not protect against state changes while an upgrade is
+awaiting approval.
 Sepolia's owner is also a contract, but its current proxy implementation differs from Mainnet's; do not
 assume identical governance entrypoints. The script reads the actual owner rather than assuming one.
 

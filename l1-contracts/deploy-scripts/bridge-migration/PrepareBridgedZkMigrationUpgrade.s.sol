@@ -11,6 +11,7 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
     address public roleGrantTarget;
     bytes public roleGrantCalldata;
     bytes32 public roleGrantAdminRole;
+    address public roleGrantSender;
     address public beaconUpgradeTarget;
     bytes public beaconUpgradeCalldata;
     address public beaconOwner;
@@ -45,6 +46,7 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         roleGrantTarget = address(_params.l1ZkToken);
         roleGrantCalldata = abi.encodeCall(IAccessControl.grantRole, (_minterRole, address(_params.bridgedZkToken)));
         roleGrantAdminRole = _params.l1ZkToken.getRoleAdmin(_minterRole);
+        roleGrantSender = _params.minterRoleAdmin;
         beaconUpgradeTarget = address(_params.beacon);
         beaconUpgradeCalldata = abi.encodeCall(UpgradeableBeacon.upgradeTo, (address(_implementation)));
         beaconOwner = _params.beacon.owner();
@@ -52,6 +54,7 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         // These are governance payloads, not deployer transactions. No broadcast is opened.
         _log("[1/2] Grant the bridged ZK proxy the L1 token's minter role before activating migration");
         _log(string.concat("  Required sender role: ", vm.toString(roleGrantAdminRole)));
+        _log(string.concat("  Required sender: ", vm.toString(roleGrantSender)));
         _log(string.concat("  Target: ", vm.toString(roleGrantTarget)));
         _log(string.concat("  Calldata: ", vm.toString(roleGrantCalldata)));
         _log("[2/2] Upgrade the shared beacon through its owner's governance process");

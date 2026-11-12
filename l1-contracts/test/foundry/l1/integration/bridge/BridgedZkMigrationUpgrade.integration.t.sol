@@ -12,6 +12,7 @@ import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
+import {BridgeMigrationScript} from "deploy-scripts/bridge-migration/BridgeMigrationScript.sol";
 import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
 import {DeployBridgedZkMigrationMainnet} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
 import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
@@ -67,6 +68,13 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.upgrade.beaconUpgradeTarget(), address(system.beacon));
         assertEq(system.upgrade.beaconOwner(), system.beacon.owner());
         assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
+    }
+
+    function test_PreparingTheUpgradeRecordsAnAuthorizedMinterRoleAdmin() public view {
+        assertEq(system.upgrade.roleGrantSender(), address(this));
+        assertTrue(
+            system.governanceToken.hasRole(system.upgrade.roleGrantAdminRole(), system.upgrade.roleGrantSender())
+        );
     }
 
     function setUp() public virtual {
@@ -211,6 +219,37 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
     }
 
+    function test_RevertIf_TheConfiguredMinterRoleAdminNoLongerHoldsTheRole() public {
+        bytes32 _adminRole = system.upgrade.roleGrantAdminRole();
+        address _admin = system.upgrade.roleGrantSender();
+        system.governanceToken.revokeRole(_adminRole, _admin);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                BridgeMigrationScript.BridgeMigrationScript__InvalidMinterRoleAdmin.selector,
+                _admin,
+                _adminRole
+            )
+        );
+        system.upgrade.run();
+    }
+
+    function test_RevertIf_OnlyAnotherAccountCanGrantMintingPermission() public {
+        bytes32 _adminRole = system.upgrade.roleGrantAdminRole();
+        address _admin = system.upgrade.roleGrantSender();
+        system.governanceToken.grantRole(_adminRole, makeAddr("another minter role admin"));
+        system.governanceToken.revokeRole(_adminRole, _admin);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                BridgeMigrationScript.BridgeMigrationScript__InvalidMinterRoleAdmin.selector,
+                _admin,
+                _adminRole
+            )
+        );
+        system.upgrade.run();
+    }
+
     function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
         BridgedStandardErc20V2 _wrongImplementation = new BridgedStandardErc20V2(
             makeAddr("different bridged proxy"),
@@ -303,6 +342,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
         vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
+        vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));
         _deployment.disableLogging();
         _deployment.run();
         vm.setEnv(
@@ -365,9 +405,10 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function _executePreparedMinterGrant() internal {
-        (bool _success, bytes memory _returnData) = system.upgrade.roleGrantTarget().call(
-            system.upgrade.roleGrantCalldata()
-        );
+        address _target = system.upgrade.roleGrantTarget();
+        bytes memory _calldata = system.upgrade.roleGrantCalldata();
+        vm.prank(system.upgrade.roleGrantSender());
+        (bool _success, bytes memory _returnData) = _target.call(_calldata);
         if (!_success) {
             revert(
                 string.concat("BridgedZkMigrationUpgradeTest: prepared minter grant failed: ", vm.toString(_returnData))

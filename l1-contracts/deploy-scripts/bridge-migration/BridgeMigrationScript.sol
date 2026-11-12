@@ -12,12 +12,15 @@ import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.so
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 
 abstract contract BridgeMigrationScript is Script {
+    error BridgeMigrationScript__InvalidMinterRoleAdmin(address minterRoleAdmin, bytes32 requiredRole);
+
     struct DeploymentParams {
         uint256 chainId;
         BridgedStandardERC20 bridgedZkToken;
         UpgradeableBeacon beacon;
         address expectedImplementation;
         IL1ZkToken l1ZkToken;
+        address minterRoleAdmin;
     }
 
     bytes32 internal constant BEACON_SLOT = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
@@ -89,7 +92,13 @@ abstract contract BridgeMigrationScript is Script {
                 "BridgeMigrationScript: the L1 token is not initialized; initialize it before deploying the migration"
             );
         }
-        _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
+        bytes32 _minterAdminRole = _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
+        if (
+            _params.minterRoleAdmin == address(0) ||
+            !_params.l1ZkToken.hasRole(_minterAdminRole, _params.minterRoleAdmin)
+        ) {
+            revert BridgeMigrationScript__InvalidMinterRoleAdmin(_params.minterRoleAdmin, _minterAdminRole);
+        }
     }
 
     function _validateImplementation(
