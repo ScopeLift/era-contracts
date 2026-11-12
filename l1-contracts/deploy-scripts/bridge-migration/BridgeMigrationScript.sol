@@ -24,6 +24,12 @@ abstract contract BridgeMigrationScript is Script {
         address minterRoleAdmin;
     }
 
+    struct DeploymentValidation {
+        bytes32 minterRole;
+        bytes32 minterAdminRole;
+        address beaconOwner;
+    }
+
     bytes32 internal constant BEACON_SLOT = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
 
     bool internal isLogging = true;
@@ -52,16 +58,18 @@ abstract contract BridgeMigrationScript is Script {
         }
     }
 
-    function _logDeploymentParams(DeploymentParams memory _params) internal view {
+    function _logDeploymentParams(DeploymentParams memory _params, address _beaconOwner) internal view {
         _log(string.concat("Chain ID: ", vm.toString(_params.chainId)));
         _log(string.concat("Bridged ZK proxy: ", vm.toString(address(_params.bridgedZkToken))));
         _log(string.concat("L1 ZK token: ", vm.toString(address(_params.l1ZkToken))));
         _log(string.concat("Shared beacon: ", vm.toString(address(_params.beacon))));
-        _log(string.concat("Beacon owner: ", vm.toString(_params.beacon.owner())));
+        _log(string.concat("Beacon owner: ", vm.toString(_beaconOwner)));
         _log(string.concat("Expected current implementation: ", vm.toString(_params.expectedImplementation)));
     }
 
-    function _validateDeploymentParams(DeploymentParams memory _params) internal view {
+    function _validateDeploymentParams(
+        DeploymentParams memory _params
+    ) internal view returns (DeploymentValidation memory _validation) {
         if (block.chainid != _params.chainId) {
             revert BridgeMigrationScript__WrongNetwork(_params.chainId, block.chainid);
         }
@@ -82,7 +90,8 @@ abstract contract BridgeMigrationScript is Script {
                 "BridgeMigrationScript: the beacon implementation has changed; review the upgrade before proceeding"
             );
         }
-        if (_params.beacon.owner() == address(0)) {
+        _validation.beaconOwner = _params.beacon.owner();
+        if (_validation.beaconOwner == address(0)) {
             revert("BridgeMigrationScript: the beacon has no owner and cannot be upgraded");
         }
         if (_params.bridgedZkToken.decimals() != IERC20Metadata(address(_params.l1ZkToken)).decimals()) {
@@ -93,12 +102,13 @@ abstract contract BridgeMigrationScript is Script {
                 "BridgeMigrationScript: the L1 token is not initialized; initialize it before deploying the migration"
             );
         }
-        bytes32 _minterAdminRole = _params.l1ZkToken.getRoleAdmin(_params.l1ZkToken.MINTER_ROLE());
+        _validation.minterRole = _params.l1ZkToken.MINTER_ROLE();
+        _validation.minterAdminRole = _params.l1ZkToken.getRoleAdmin(_validation.minterRole);
         if (
             _params.minterRoleAdmin == address(0) ||
-            !_params.l1ZkToken.hasRole(_minterAdminRole, _params.minterRoleAdmin)
+            !_params.l1ZkToken.hasRole(_validation.minterAdminRole, _params.minterRoleAdmin)
         ) {
-            revert BridgeMigrationScript__InvalidMinterRoleAdmin(_params.minterRoleAdmin, _minterAdminRole);
+            revert BridgeMigrationScript__InvalidMinterRoleAdmin(_params.minterRoleAdmin, _validation.minterAdminRole);
         }
     }
 

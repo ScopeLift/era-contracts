@@ -10,8 +10,8 @@ abstract contract DeployBridgedZkMigration is BridgeMigrationScript {
     function run() public virtual override {
         _validateTestOnlyExecution();
         DeploymentParams memory _params = _getDeploymentParams();
-        _validateDeploymentParams(_params);
-        _logDeploymentParams(_params);
+        DeploymentValidation memory _validation = _validateDeploymentParams(_params);
+        _logDeploymentParams(_params, _validation.beaconOwner);
 
         _log("[TEST ONLY] Creating the migration implementation in the test EVM");
         // Broadcasting is deliberately absent while deployment is locked.
