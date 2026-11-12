@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {PrepareBridgedZkMigrationUpgrade} from "./PrepareBridgedZkMigrationUpgrade.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldata} from "./GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
 import {BridgeMigrationSepolia} from "./BridgeMigrationSepolia.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
-contract PrepareBridgedZkMigrationUpgradeSepolia is PrepareBridgedZkMigrationUpgrade, BridgeMigrationSepolia {
+contract GenerateBridgedZkMigrationUpgradeCalldataSepolia is
+    GenerateBridgedZkMigrationUpgradeCalldata,
+    BridgeMigrationSepolia
+{
     function run() public override {
-        PrepareBridgedZkMigrationUpgrade.run();
+        GenerateBridgedZkMigrationUpgradeCalldata.run();
     }
 
     function _getDeploymentParams() internal view override returns (DeploymentParams memory) {

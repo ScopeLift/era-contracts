@@ -1,7 +1,7 @@
 # Bridged ZK migration deployment
 
 These scripts are currently **locked to Foundry tests**. They create `BridgedStandardErc20V2`
-and prepare upgrade calldata only inside the test EVM. Do not run them with `forge script`, including
+and generate upgrade calldata only inside the test EVM. Do not run them with `forge script`, including
 dry runs. Fork testing uses Ethereum Foundry (`forge`), not EraVM mode.
 The implementation is configured by constructor immutables. Its initializers are disabled, and the
 existing bridged token must **not** be initialized or have its metadata reinitialized during this upgrade.
@@ -14,7 +14,7 @@ only governance tokens cannot bridge those balances back through the legacy brid
 
 [`BridgeMigrationMainnet.sol`](./BridgeMigrationMainnet.sol) and
 [`BridgeMigrationSepolia.sol`](./BridgeMigrationSepolia.sol) define the network parameters shared by
-the deployment scripts, upgrade preparation scripts, and fork tests.
+the deployment scripts, calldata generation scripts, and fork tests.
 
 | Network | Bridged ZK proxy                             | Shared beacon                                | Expected current implementation              |
 | ------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
@@ -37,14 +37,14 @@ values. Scripts never read a signing key. RPC URLs are only needed for read-only
 - `MAINNET_MINTER_ROLE_ADMIN` / `SEPOLIA_MINTER_ROLE_ADMIN`: the nonzero address that will execute
   the minter-role grant. Both scripts verify that it holds the role returned by `getRoleAdmin(MINTER_ROLE)`.
 - `MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION` / `SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION`: the address
-  produced by the corresponding deployment, when preparing its upgrade.
+  produced by the corresponding deployment, when generating upgrade calldata.
 
 The scripts check the chain ID, deployed dependencies, proxy beacon slot, expected old implementation,
 matching token decimals, and the new implementation's immutable configuration. An unexpected old
 implementation aborts the run; review that change before updating both network configurations.
-Upgrade preparation also compares the supplied implementation's entire runtime bytecode with this
+Calldata generation also compares the supplied implementation's entire runtime bytecode with this
 checkout's compiled migration, including its immutable token addresses. A forwarding proxy or another
-build is rejected even if it exposes the expected getters. Run preparation with the same checkout and
+build is rejected even if it exposes the expected getters. Generate calldata with the same checkout and
 compiler settings used for deployment. Its reference implementation exists only in the simulation
 and is never broadcast or included in the governance calls.
 
@@ -67,8 +67,10 @@ bridged ZK proxy, and the intended L1 governance token. No deployment command is
 
 ## Upgrade payloads in tests
 
-The preparation script records no transactions. Its test-visible outputs contain the validated
-implementation code hash and these ordered, zero-value calls:
+[`GenerateBridgedZkMigrationUpgradeCalldataMainnet`](./GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol)
+and [`GenerateBridgedZkMigrationUpgradeCalldataSepolia`](./GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol)
+validate an already-deployed implementation and generate governance calldata without broadcasting.
+Their test-visible outputs contain the validated implementation code hash and these ordered, zero-value calls:
 
 1. `roleGrantTarget` / `roleGrantCalldata`: call `grantRole(MINTER_ROLE, bridgedZkProxy)` on the L1 token.
    The caller is `roleGrantSender`, which is checked to hold the token's `roleGrantAdminRole`.
@@ -82,7 +84,7 @@ approved protocol upgrade, not transactions an ordinary deployment account can s
 approval, proof generation, and timelock execution belong to the existing governance process.
 Verify the L1 token's identity and review how governance will execute calls from `roleGrantSender`.
 Immediately before governance execution, recheck the administrator's role membership, expected beacon
-implementation, new implementation code hash, and minter grant. Preparation-time checks are not
+implementation, new implementation code hash, and minter grant. Checks made during calldata generation are not
 embedded in the `upgradeTo` calldata and do not protect against state changes while an upgrade is
 awaiting approval.
 Sepolia's owner is also a contract, but its current proxy implementation differs from Mainnet's; do not
@@ -103,7 +105,7 @@ Export `MAINNET_RPC_URL` and `SEPOLIA_RPC_URL` before running this command. The 
 The equivalent direct invocation is
 `forge test --match-path '**/BridgedZkMigrationUpgrade.integration.t.sol' -vv`.
 
-The suite forks each named network at its pinned block, executes the real deployment and preparation
+The suite forks each named network at its pinned block, executes the real deployment and calldata generation
 concretes, and applies their calldata as the authorized token administrator and beacon owner. This
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks.

@@ -7,7 +7,7 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
-abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
+abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationScript {
     address public roleGrantTarget;
     bytes public roleGrantCalldata;
     bytes32 public roleGrantAdminRole;
@@ -22,19 +22,22 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         DeploymentParams memory _params = _getDeploymentParams();
         _validateDeploymentParams(_params);
         BridgedStandardErc20V2 _implementation = _getImplementation();
-        _prepareUpgrade(_params, _implementation);
+        _generateUpgradeCalldata(_params, _implementation);
     }
 
     function run(BridgedStandardErc20V2 _implementation) public {
         _validateTestOnlyExecution();
         DeploymentParams memory _params = _getDeploymentParams();
         _validateDeploymentParams(_params);
-        _prepareUpgrade(_params, _implementation);
+        _generateUpgradeCalldata(_params, _implementation);
     }
 
     function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
 
-    function _prepareUpgrade(DeploymentParams memory _params, BridgedStandardErc20V2 _implementation) internal {
+    function _generateUpgradeCalldata(
+        DeploymentParams memory _params,
+        BridgedStandardErc20V2 _implementation
+    ) internal {
         _validateImplementation(_params, _implementation);
         _validateImplementationBytecode(_params, _implementation);
         _logDeploymentParams(_params);
@@ -76,7 +79,7 @@ abstract contract PrepareBridgedZkMigrationUpgrade is BridgeMigrationScript {
         );
         if (address(_implementation).codehash != address(_reference).codehash) {
             revert(
-                "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "
+                "GenerateBridgedZkMigrationUpgradeCalldata: implementation bytecode does not match this build; "
                 "use the direct implementation deployed with this checkout and compiler settings"
             );
         }

@@ -107,7 +107,7 @@ abstract contract BridgeMigrationScript is Script {
     ) internal view {
         if (address(_implementation).code.length == 0) {
             revert(
-                "BridgeMigrationScript: migration implementation has no code; deploy it before preparing the upgrade"
+                "BridgeMigrationScript: migration implementation has no code; deploy it before generating upgrade calldata"
             );
         }
         if (

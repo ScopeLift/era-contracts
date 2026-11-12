@@ -18,9 +18,9 @@ import {BridgeMigrationSepolia} from "deploy-scripts/bridge-migration/BridgeMigr
 import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
 import {DeployBridgedZkMigrationMainnet} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
 import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
-import {PrepareBridgedZkMigrationUpgrade} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgrade.s.sol";
-import {PrepareBridgedZkMigrationUpgradeMainnet} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgradeMainnet.s.sol";
-import {PrepareBridgedZkMigrationUpgradeSepolia} from "deploy-scripts/bridge-migration/PrepareBridgedZkMigrationUpgradeSepolia.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldata} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldataMainnet} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldataSepolia} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol";
 
 // Test-only creation code installs the checked-in runtime as an ordinary CREATE deployment.
 // This does not exercise the token's original constructor; replace it with the actual L1ZkToken
@@ -39,7 +39,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         IL1ZkToken governanceToken;
         UpgradeableBeacon beacon;
         BridgedStandardErc20V2 implementation;
-        PrepareBridgedZkMigrationUpgrade upgrade;
+        GenerateBridgedZkMigrationUpgradeCalldata upgrade;
         address previousImplementation;
     }
 
@@ -61,7 +61,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     address internal holder;
     address internal spender;
 
-    function test_PreparingTheUpgradeLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
+    function test_GeneratingUpgradeCalldataLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
         assertEq(system.beacon.implementation(), system.previousImplementation);
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
         assertEq(system.implementation.BRIDGED_ZK_TOKEN(), address(system.bridgedToken));
@@ -72,7 +72,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
     }
 
-    function test_PreparingTheUpgradeRecordsAnAuthorizedMinterRoleAdmin() public view {
+    function test_GeneratingUpgradeCalldataRecordsAnAuthorizedMinterRoleAdmin() public view {
         assertEq(system.upgrade.roleGrantSender(), address(this));
         assertTrue(
             system.governanceToken.hasRole(system.upgrade.roleGrantAdminRole(), system.upgrade.roleGrantSender())
@@ -135,7 +135,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     function test_ARejectedGovernanceMintPreservesLegacyTokensUntilPermissionIsGranted() public {
         _fundLegacyHolderAndApproveSpender();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
-        _executePreparedBeaconUpgrade();
+        _executeGeneratedBeaconUpgrade();
 
         // Deliberately omit the first governance action to verify the cross-token rollback.
         bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
@@ -155,7 +155,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.governanceToken.balanceOf(holder), 0);
         assertEq(system.governanceToken.totalSupply(), 0);
 
-        _executePreparedMinterGrant();
+        _executeGeneratedMinterGrant();
         vm.prank(holder);
         system.bridgedToken.migrateBalance(HOLDER_BALANCE);
 
@@ -212,7 +212,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(_otherToken)));
     }
 
-    function test_RevertIf_UpgradePreparationRunsOnTheWrongNetwork() public {
+    function test_RevertIf_UpgradeCalldataGenerationRunsOnTheWrongNetwork() public {
         vm.chainId(block.chainid + 1);
         vm.expectRevert(bytes("BridgeMigrationScript: wrong network; select the concrete script for this chain"));
         system.upgrade.run();
@@ -257,7 +257,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
             makeAddr("different bridged proxy"),
             system.governanceToken
         );
-        _expectImplementationPreparationToRevert(
+        _expectCalldataGenerationToRevert(
             address(_wrongImplementation),
             "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
         );
@@ -265,9 +265,9 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         // A proxy forwards both expected getters but cannot safely be a beacon implementation:
         // delegatecall would read its implementation slot from each bridged token's storage.
         ERC1967Proxy _forwardingProxy = new ERC1967Proxy(address(system.implementation), "");
-        _expectImplementationPreparationToRevert(
+        _expectCalldataGenerationToRevert(
             address(_forwardingProxy),
-            "PrepareBridgedZkMigrationUpgrade: implementation bytecode does not match this build; "
+            "GenerateBridgedZkMigrationUpgradeCalldata: implementation bytecode does not match this build; "
             "use the direct implementation deployed with this checkout and compiler settings"
         );
 
@@ -331,9 +331,9 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
 
     function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
 
-    function _deployAndPrepareSystem(
+    function _deployAndGenerateUpgradeCalldata(
         DeployBridgedZkMigration _deployment,
-        PrepareBridgedZkMigrationUpgrade _upgrade,
+        GenerateBridgedZkMigrationUpgradeCalldata _upgrade,
         address _bridgedToken,
         address _beacon,
         string memory _networkPrefix
@@ -396,29 +396,32 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
     }
 
-    function _expectImplementationPreparationToRevert(address _implementation, string memory _reason) internal {
+    function _expectCalldataGenerationToRevert(address _implementation, string memory _reason) internal {
         vm.expectRevert(bytes(_reason));
         system.upgrade.run(BridgedStandardErc20V2(_implementation));
     }
 
     function _grantMintingPermissionThenUpgradeBeacon() internal {
-        _executePreparedMinterGrant();
-        _executePreparedBeaconUpgrade();
+        _executeGeneratedMinterGrant();
+        _executeGeneratedBeaconUpgrade();
     }
 
-    function _executePreparedMinterGrant() internal {
+    function _executeGeneratedMinterGrant() internal {
         address _target = system.upgrade.roleGrantTarget();
         bytes memory _calldata = system.upgrade.roleGrantCalldata();
         vm.prank(system.upgrade.roleGrantSender());
         (bool _success, bytes memory _returnData) = _target.call(_calldata);
         if (!_success) {
             revert(
-                string.concat("BridgedZkMigrationUpgradeTest: prepared minter grant failed: ", vm.toString(_returnData))
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: generated minter grant failed: ",
+                    vm.toString(_returnData)
+                )
             );
         }
     }
 
-    function _executePreparedBeaconUpgrade() internal {
+    function _executeGeneratedBeaconUpgrade() internal {
         address _target = system.upgrade.beaconUpgradeTarget();
         bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
         // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
@@ -427,7 +430,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         if (!_success) {
             revert(
                 string.concat(
-                    "BridgedZkMigrationUpgradeTest: prepared beacon upgrade failed: ",
+                    "BridgedZkMigrationUpgradeTest: generated beacon upgrade failed: ",
                     vm.toString(_returnData)
                 )
             );
@@ -463,9 +466,9 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
         return
-            _deployAndPrepareSystem(
+            _deployAndGenerateUpgradeCalldata(
                 new DeployBridgedZkMigrationMainnet(),
-                new PrepareBridgedZkMigrationUpgradeMainnet(),
+                new GenerateBridgedZkMigrationUpgradeCalldataMainnet(),
                 BRIDGED_ZK_TOKEN,
                 SHARED_BEACON,
                 NETWORK_PREFIX
@@ -483,9 +486,9 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
         return
-            _deployAndPrepareSystem(
+            _deployAndGenerateUpgradeCalldata(
                 new DeployBridgedZkMigrationSepolia(),
-                new PrepareBridgedZkMigrationUpgradeSepolia(),
+                new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
                 BRIDGED_ZK_TOKEN,
                 SHARED_BEACON,
                 NETWORK_PREFIX

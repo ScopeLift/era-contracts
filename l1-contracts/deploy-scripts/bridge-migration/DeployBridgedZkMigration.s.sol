@@ -19,6 +19,6 @@ abstract contract DeployBridgedZkMigration is BridgeMigrationScript {
 
         _validateImplementation(_params, implementation);
         _log(string.concat("Migration implementation: ", vm.toString(address(implementation))));
-        _log("No proxy initializer is required. Prepare the minter grant and beacon upgrade separately.");
+        _log("No proxy initializer is required. Generate the minter grant and beacon upgrade calldata separately.");
     }
 }

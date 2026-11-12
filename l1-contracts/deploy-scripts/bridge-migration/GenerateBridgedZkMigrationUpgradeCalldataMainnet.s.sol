@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {PrepareBridgedZkMigrationUpgrade} from "./PrepareBridgedZkMigrationUpgrade.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldata} from "./GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
 import {BridgeMigrationMainnet} from "./BridgeMigrationMainnet.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 
-contract PrepareBridgedZkMigrationUpgradeMainnet is PrepareBridgedZkMigrationUpgrade, BridgeMigrationMainnet {
+contract GenerateBridgedZkMigrationUpgradeCalldataMainnet is
+    GenerateBridgedZkMigrationUpgradeCalldata,
+    BridgeMigrationMainnet
+{
     function run() public override {
-        PrepareBridgedZkMigrationUpgrade.run();
+        GenerateBridgedZkMigrationUpgradeCalldata.run();
     }
 
     function _getDeploymentParams() internal view override returns (DeploymentParams memory) {
