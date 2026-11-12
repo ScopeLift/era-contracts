@@ -9,10 +9,6 @@ contract GenerateBridgedZkMigrationUpgradeCalldataMainnet is
     GenerateBridgedZkMigrationUpgradeCalldata,
     BridgeMigrationMainnet
 {
-    function run() public override {
-        GenerateBridgedZkMigrationUpgradeCalldata.run();
-    }
-
     function _getDeploymentParams() internal view override returns (DeploymentParams memory) {
         return _getMainnetDeploymentParams();
     }

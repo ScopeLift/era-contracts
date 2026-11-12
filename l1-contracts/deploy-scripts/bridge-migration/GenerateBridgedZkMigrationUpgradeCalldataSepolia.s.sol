@@ -9,10 +9,6 @@ contract GenerateBridgedZkMigrationUpgradeCalldataSepolia is
     GenerateBridgedZkMigrationUpgradeCalldata,
     BridgeMigrationSepolia
 {
-    function run() public override {
-        GenerateBridgedZkMigrationUpgradeCalldata.run();
-    }
-
     function _getDeploymentParams() internal view override returns (DeploymentParams memory) {
         return _getSepoliaDeploymentParams();
     }
