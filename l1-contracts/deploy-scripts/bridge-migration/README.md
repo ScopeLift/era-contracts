@@ -12,6 +12,10 @@ only governance tokens cannot bridge those balances back through the legacy brid
 
 ## Configuration
 
+[`BridgeMigrationMainnet.sol`](./BridgeMigrationMainnet.sol) and
+[`BridgeMigrationSepolia.sol`](./BridgeMigrationSepolia.sol) define the network parameters shared by
+the deployment scripts, upgrade preparation scripts, and fork tests.
+
 | Network | Bridged ZK proxy                             | Shared beacon                                | Expected current implementation              |
 | ------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
 | Mainnet | `0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5` | `0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A` | `0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49` |

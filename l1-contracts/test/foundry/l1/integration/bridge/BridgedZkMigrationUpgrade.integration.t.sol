@@ -13,6 +13,8 @@ import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.so
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationScript} from "deploy-scripts/bridge-migration/BridgeMigrationScript.sol";
+import {BridgeMigrationMainnet} from "deploy-scripts/bridge-migration/BridgeMigrationMainnet.sol";
+import {BridgeMigrationSepolia} from "deploy-scripts/bridge-migration/BridgeMigrationSepolia.sol";
 import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
 import {DeployBridgedZkMigrationMainnet} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
 import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
@@ -451,12 +453,12 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 }
 
-contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest {
+contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest, BridgeMigrationMainnet {
     uint256 internal constant FORK_BLOCK = 26_280_000;
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", FORK_BLOCK);
-        _validateForkChainId(1, "MAINNET");
+        _validateForkChainId(CHAIN_ID, NETWORK_PREFIX);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -464,19 +466,19 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
             _deployAndPrepareSystem(
                 new DeployBridgedZkMigrationMainnet(),
                 new PrepareBridgedZkMigrationUpgradeMainnet(),
-                0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5,
-                0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A,
-                "MAINNET"
+                BRIDGED_ZK_TOKEN,
+                SHARED_BEACON,
+                NETWORK_PREFIX
             );
     }
 }
 
-contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest {
+contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest, BridgeMigrationSepolia {
     uint256 internal constant FORK_BLOCK = 12_005_100;
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", FORK_BLOCK);
-        _validateForkChainId(11_155_111, "SEPOLIA");
+        _validateForkChainId(CHAIN_ID, NETWORK_PREFIX);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -484,9 +486,9 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
             _deployAndPrepareSystem(
                 new DeployBridgedZkMigrationSepolia(),
                 new PrepareBridgedZkMigrationUpgradeSepolia(),
-                0x2569600E58850a0AaD61F7Dd2569516C3d909521,
-                0xdc02065eFB949dd1a05b999E20aC005FA45D38aF,
-                "SEPOLIA"
+                BRIDGED_ZK_TOKEN,
+                SHARED_BEACON,
+                NETWORK_PREFIX
             );
     }
 }
