@@ -806,7 +806,7 @@ abstract contract BridgedZkMigrationRealProofTest is L1ZkTokenDeploymentHelpers,
     }
 }
 
-contract BridgedZkMigrationRealProofMainnetDeployed is BridgedZkMigrationRealProofTest, BridgeMigrationMainnet {
+contract BridgedZkMigrationUpgradeMainnetLocalUpgrade is BridgedZkMigrationRealProofTest, BridgeMigrationMainnet {
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", REAL_PROOF_FORK_BLOCK);
         if (block.chainid != CHAIN_ID) {

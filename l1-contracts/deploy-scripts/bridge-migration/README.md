@@ -143,7 +143,7 @@ message-inclusion approval. A non-ZK proxy is registered through the real vault 
 beacon. These checks verify Ethereum payout wiring; the local suite verifies receipt of return transfers
 on Era.
 
-A separate Mainnet case forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
+The `BridgedZkMigrationUpgradeMainnetLocalUpgrade` case forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
 [`EraZkWithdrawalProofFixture.sol`](../../test/fixtures/EraZkWithdrawalProofFixture.sol). It verifies the
 original proof through the deployed Bridgehub, rejects a corrupted proof without consuming the withdrawal,
 then finalizes once into governance tokens and rejects replay. No proof calls, batch roots, or withdrawal
@@ -159,11 +159,17 @@ and atomically initializes a transparent proxy. Once the actual `L1ZkToken` depl
 replace the fixture helper with the real token deployment script or deployed proxy address. An
 already-deployed token also requires updates to the fork setup.
 
-- Advance the fork pins past its deployment and recheck the beacon configuration.
+- Advance the synthetic Mainnet/Sepolia fork pins past its deployment and recheck the beacon configuration.
 - Update both the setup role check and the grant helper to use its real role administrator.
 - Capture initial supplies and balances, then assert migration deltas instead of assuming zero supply.
 - Ensure the missing-permission case starts without the bridged proxy's minter role, revoking it on the
   fork through its administrator if needed.
+
+Keep the historical-proof snapshot paired with its withdrawal fixture. Deploying the real governance
+token from source on that fork can retain block `26,254,874`. If an already-deployed governance token
+requires a later snapshot, replace the historical withdrawal message, proof, and fork pin together.
+Choose a block after the replacement withdrawal's batch executed and before that withdrawal was claimed;
+the current fixture was already claimed at block `26,255,177`.
 
 Preserve the migration and rollback properties when updating those assumptions. The production
 migration concretes already accept the real proxy through the network-specific L1 token input.
