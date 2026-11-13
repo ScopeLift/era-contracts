@@ -40,6 +40,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     error EraEthereumWithdrawalsTest__InvalidGenesis();
     error EraEthereumWithdrawalsTest__InvalidTransport();
     error EraEthereumWithdrawalsTest__LegacySetupFailed();
+    error EraEthereumWithdrawalsTest__TokenAlreadyBridged();
 
     struct SystemUnderTest {
         DummyBridgehubSetter bridgehub;
@@ -52,6 +53,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         IL1ZkToken governanceToken;
         IERC20 eraZk;
         IERC20 eraOther;
+        IERC20 eraNewOther;
         BridgedStandardErc20V2 bridgedZk;
         BridgedStandardErc20V2 bridgedOther;
         RecordingEraMessenger messenger;
@@ -138,6 +140,51 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.eraOther.balanceOf(eraRecipient), _amount);
         assertEq(system.eraOther.balanceOf(address(system.eraVault)), LEGACY_OTHER_AMOUNT);
         assertEq(system.governanceToken.totalSupply(), 0);
+    }
+
+    function testFuzz_FirstTimeEraNonZkWithdrawalsDeployTokensThroughTheUpgradedBeacon(uint256 _amount) public {
+        _amount = _bound(_amount, 1, 1e12);
+        bytes32 _assetId = DataEncoding.encodeNTVAssetId(ERA_CHAIN_ID, address(system.eraNewOther));
+        address _expectedToken = system.l1Vault.calculateCreate2TokenAddress(ERA_CHAIN_ID, address(system.eraNewOther));
+        if (system.l1Vault.tokenAddress(_assetId) != address(0) || _expectedToken.code.length != 0) {
+            revert EraEthereumWithdrawalsTest__TokenAlreadyBridged();
+        }
+
+        // The beacon is already upgraded, and this asset has never had an L1 counterpart.
+        FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(
+            system.eraNewOther,
+            ethereumRecipient,
+            _amount
+        );
+        _finalizeWithdrawal(_withdrawal);
+
+        BridgedStandardErc20V2 _bridgedToken = BridgedStandardErc20V2(system.l1Vault.tokenAddress(_assetId));
+        bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
+        assertEq(address(_bridgedToken), _expectedToken);
+        assertEq(address(uint160(uint256(vm.load(address(_bridgedToken), _beaconSlot)))), address(system.l1Beacon));
+        assertEq(_bridgedToken.BRIDGED_ZK_TOKEN(), address(system.bridgedZk));
+        assertEq(address(_bridgedToken.L1_ZK_TOKEN()), address(system.governanceToken));
+        assertEq(_bridgedToken.nativeTokenVault(), address(system.l1Vault));
+        assertEq(_bridgedToken.originToken(), address(system.eraNewOther));
+        assertEq(_bridgedToken.assetId(), _assetId);
+        assertEq(_bridgedToken.name(), "New Era non-ZK dependency");
+        assertEq(_bridgedToken.symbol(), "NEW");
+        assertEq(_bridgedToken.decimals(), 6);
+        assertEq(system.l1Vault.assetId(address(_bridgedToken)), _assetId);
+        assertEq(system.l1Vault.originChainId(_assetId), ERA_CHAIN_ID);
+        assertEq(system.l1Router.assetHandlerAddress(_assetId), address(system.l1Vault));
+
+        assertEq(system.eraNewOther.balanceOf(eraHolder), 0);
+        assertEq(system.eraNewOther.balanceOf(address(system.eraVault)), _amount);
+        assertEq(_bridgedToken.balanceOf(ethereumRecipient), _amount);
+        assertEq(_bridgedToken.totalSupply(), _amount);
+        assertEq(_bridgedToken.balanceOf(address(system.l1Vault)), 0);
+        assertEq(system.governanceToken.balanceOf(ethereumRecipient), 0);
+        assertEq(system.governanceToken.totalSupply(), 0);
+        assertEq(system.bridgedZk.totalSupply(), LEGACY_ZK_AMOUNT);
+        assertTrue(
+            system.nullifier.isWithdrawalFinalized(ERA_CHAIN_ID, _withdrawal.l2BatchNumber, _withdrawal.l2MessageIndex)
+        );
     }
 
     function test_RevertIf_NonZkRecipientsTryToMigrateTheirBridgedBalance() public {
@@ -516,8 +563,10 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         // These are external ERC20 dependencies, not fixtures for the real Era ZK implementation.
         _system.eraZk = new TestnetERC20Token("Era ZK dependency", "ZK", 18);
         _system.eraOther = new TestnetERC20Token("Era non-ZK dependency", "OTHER", 6);
+        _system.eraNewOther = new TestnetERC20Token("New Era non-ZK dependency", "NEW", 6);
         _system.eraVault.registerToken(address(_system.eraZk));
         _system.eraVault.registerToken(address(_system.eraOther));
+        _system.eraVault.registerToken(address(_system.eraNewOther));
         _system.zkAssetId = DataEncoding.encodeNTVAssetId(ERA_CHAIN_ID, address(_system.eraZk));
         _system.otherAssetId = DataEncoding.encodeNTVAssetId(ERA_CHAIN_ID, address(_system.eraOther));
     }
