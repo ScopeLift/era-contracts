@@ -137,11 +137,21 @@ The equivalent direct invocation is
 The suite forks each named network at its pinned block, executes the real deployment and calldata generation
 concretes, and applies their calldata as the authorized token administrator and beacon owner. This
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
-approval or timelocks. Withdrawal checks discover the existing vault, router, and nullifier from the
-bridged-ZK proxy and finalize through those deployed contracts. Only the exact message-inclusion
-approval is mocked. A non-ZK proxy is registered through the real vault and uses the same upgraded
+approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
+bridged-ZK proxy and finalize through those deployed contracts. Those checks mock only the exact
+message-inclusion approval. A non-ZK proxy is registered through the real vault and uses the same upgraded
 beacon. These checks verify Ethereum payout wiring; the local suite verifies receipt of return transfers
-on Era. Neither suite generates a live cross-chain proof.
+on Era.
+
+A separate Mainnet case forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
+[`EraZkWithdrawalProofFixture.sol`](../../test/fixtures/EraZkWithdrawalProofFixture.sol). It verifies the
+original proof through the deployed Bridgehub, rejects a corrupted proof without consuming the withdrawal,
+then finalizes once into governance tokens and rejects replay. No proof calls, batch roots, or withdrawal
+flags are mocked or overwritten in this case. Its provenance is recorded in the fixture; the original
+Ethereum claim occurred at block `26,255,177`, so the later Mainnet pin cannot replay this withdrawal.
+This case directly deploys the migration implementation and grants its proxy the minter role before
+upgrading the real beacon. It reuses an already-proven batch and the governance-token fixture below;
+the suite does not generate a new rollup proof.
 
 **Temporary L1 token dependency:** the unit and fork tests share the deployment helper in
 `test/fixtures/L1ZkTokenFixture.sol`. It creates an implementation with the checked-in token runtime

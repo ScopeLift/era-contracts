@@ -5,6 +5,7 @@ import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.s
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
+import {EraZkWithdrawalProofFixture} from "test/fixtures/EraZkWithdrawalProofFixture.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
@@ -20,6 +21,7 @@ import {
     SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK
 } from "contracts/common/Config.sol";
 import {L2Message} from "contracts/common/Messaging.sol";
+import {InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
 import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationNetworkConfig} from "deploy-scripts/bridge-migration/BridgeMigrationNetworkConfig.sol";
@@ -675,5 +677,162 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
                 new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
                 _getNetworkConfig()
             );
+    }
+}
+
+abstract contract BridgedZkMigrationRealProofTest is L1ZkTokenDeploymentHelpers, EraZkWithdrawalProofFixture {
+    error BridgedZkMigrationRealProofTest__UnexpectedWithdrawalSetup();
+
+    struct SystemUnderTest {
+        BridgedStandardErc20V2 bridgedToken;
+        IL1ZkToken governanceToken;
+        L1NativeTokenVault vault;
+        L1Nullifier nullifier;
+        IBridgehub bridgehub;
+    }
+
+    struct WithdrawalState {
+        uint256 legacyBalance;
+        uint256 legacySupply;
+        uint256 governanceBalance;
+        uint256 governanceSupply;
+        uint256 chainBalance;
+    }
+
+    SystemUnderTest internal system;
+
+    function setUp() public virtual {
+        _setUpNetwork();
+        system = _fetchOrDeploySystem();
+        FinalizeL1DepositParams memory _withdrawal = _getRealEraZkWithdrawal();
+        if (
+            system.vault.tokenAddress(REAL_WITHDRAWAL_ASSET_ID) != address(system.bridgedToken) ||
+            system.vault.assetId(address(system.bridgedToken)) != REAL_WITHDRAWAL_ASSET_ID ||
+            address(system.nullifier.l1NativeTokenVault()) != address(system.vault) ||
+            system.nullifier.isWithdrawalFinalized(
+                _withdrawal.chainId,
+                _withdrawal.l2BatchNumber,
+                _withdrawal.l2MessageIndex
+            )
+        ) {
+            revert BridgedZkMigrationRealProofTest__UnexpectedWithdrawalSetup();
+        }
+    }
+
+    function test_ARealEraZkWithdrawalCanOnlyFinalizeOnceWithItsOriginalProof() public {
+        FinalizeL1DepositParams memory _withdrawal = _getRealEraZkWithdrawal();
+        WithdrawalState memory _before = _readWithdrawalState();
+
+        // Corrupt a Merkle sibling while retaining the proof's original format metadata.
+        uint256 _lastProofIndex = _withdrawal.merkleProof.length - 1;
+        bytes32 _originalProofWord = _withdrawal.merkleProof[_lastProofIndex];
+        _withdrawal.merkleProof[_lastProofIndex] = _originalProofWord ^ bytes32(uint256(1));
+        _expectRealProofVerification(_withdrawal);
+        vm.expectRevert(InvalidProof.selector);
+        system.nullifier.finalizeDeposit(_withdrawal);
+
+        assertFalse(
+            system.nullifier.isWithdrawalFinalized(
+                _withdrawal.chainId,
+                _withdrawal.l2BatchNumber,
+                _withdrawal.l2MessageIndex
+            )
+        );
+        _assertWithdrawalState(_before, 0);
+
+        // Restore the real proof and finalize against the deployed, unmodified batch roots.
+        _withdrawal.merkleProof[_lastProofIndex] = _originalProofWord;
+        _expectRealProofVerification(_withdrawal);
+        system.nullifier.finalizeDeposit(_withdrawal);
+
+        assertTrue(
+            system.nullifier.isWithdrawalFinalized(
+                _withdrawal.chainId,
+                _withdrawal.l2BatchNumber,
+                _withdrawal.l2MessageIndex
+            )
+        );
+        _assertWithdrawalState(_before, REAL_WITHDRAWAL_AMOUNT);
+
+        vm.expectRevert(WithdrawalAlreadyFinalized.selector);
+        system.nullifier.finalizeDeposit(_withdrawal);
+        _assertWithdrawalState(_before, REAL_WITHDRAWAL_AMOUNT);
+    }
+
+    function _readWithdrawalState() internal view returns (WithdrawalState memory) {
+        return
+            WithdrawalState({
+                legacyBalance: system.bridgedToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT),
+                legacySupply: system.bridgedToken.totalSupply(),
+                governanceBalance: system.governanceToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT),
+                governanceSupply: system.governanceToken.totalSupply(),
+                chainBalance: system.vault.chainBalance(REAL_WITHDRAWAL_CHAIN_ID, REAL_WITHDRAWAL_ASSET_ID)
+            });
+    }
+
+    function _assertWithdrawalState(WithdrawalState memory _before, uint256 _mintedAmount) internal view {
+        assertEq(system.bridgedToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT), _before.legacyBalance);
+        assertEq(system.bridgedToken.totalSupply(), _before.legacySupply);
+        assertEq(
+            system.governanceToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT),
+            _before.governanceBalance + _mintedAmount
+        );
+        assertEq(system.governanceToken.totalSupply(), _before.governanceSupply + _mintedAmount);
+        assertEq(system.vault.chainBalance(REAL_WITHDRAWAL_CHAIN_ID, REAL_WITHDRAWAL_ASSET_ID), _before.chainBalance);
+    }
+
+    function _setUpNetwork() internal virtual;
+
+    function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
+
+    function _expectRealProofVerification(FinalizeL1DepositParams memory _withdrawal) internal {
+        vm.expectCall(
+            address(system.bridgehub),
+            abi.encodeCall(
+                IBridgehub.proveL2MessageInclusion,
+                (
+                    _withdrawal.chainId,
+                    _withdrawal.l2BatchNumber,
+                    _withdrawal.l2MessageIndex,
+                    L2Message({
+                        txNumberInBatch: _withdrawal.l2TxNumberInBatch,
+                        sender: _withdrawal.l2Sender,
+                        data: _withdrawal.message
+                    }),
+                    _withdrawal.merkleProof
+                )
+            )
+        );
+    }
+}
+
+contract BridgedZkMigrationRealProofMainnetDeployed is BridgedZkMigrationRealProofTest, BridgeMigrationMainnet {
+    function _setUpNetwork() internal override {
+        vm.createSelectFork("mainnet", REAL_PROOF_FORK_BLOCK);
+        if (block.chainid != CHAIN_ID) {
+            revert BridgedZkMigrationRealProofTest__UnexpectedWithdrawalSetup();
+        }
+    }
+
+    function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory _system) {
+        _system.bridgedToken = BridgedStandardErc20V2(BRIDGED_ZK_TOKEN);
+        UpgradeableBeacon _beacon = UpgradeableBeacon(SHARED_BEACON);
+        bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
+        if (
+            _beacon.implementation() != EXPECTED_IMPLEMENTATION ||
+            address(uint160(uint256(vm.load(BRIDGED_ZK_TOKEN, _beaconSlot)))) != SHARED_BEACON
+        ) {
+            revert BridgedZkMigrationRealProofTest__UnexpectedWithdrawalSetup();
+        }
+        _system.vault = L1NativeTokenVault(payable(_system.bridgedToken.nativeTokenVault()));
+        _system.nullifier = L1Nullifier(payable(address(_system.vault.L1_NULLIFIER())));
+        _system.bridgehub = _system.nullifier.BRIDGE_HUB();
+        _system.governanceToken = _deployL1ZkTokenBytecodeFixture();
+
+        // Deploy directly so this case does not share mutable script environment inputs.
+        BridgedStandardErc20V2 _implementation = new BridgedStandardErc20V2(BRIDGED_ZK_TOKEN, _system.governanceToken);
+        _system.governanceToken.grantRole(_system.governanceToken.MINTER_ROLE(), BRIDGED_ZK_TOKEN);
+        vm.prank(_beacon.owner());
+        _beacon.upgradeTo(address(_implementation));
     }
 }
