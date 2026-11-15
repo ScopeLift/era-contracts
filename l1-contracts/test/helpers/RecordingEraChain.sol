@@ -1,27 +1,30 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {BridgehubL2TransactionRequest, L2Message} from "contracts/common/Messaging.sol";
+import {BridgehubL2TransactionRequest} from "contracts/common/Messaging.sol";
+import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 
-// Records operator requests and accepts specific withdrawal messages in integration tests.
-// Models transport and proof acceptance while retaining the real bridge token handling.
+// Models the external chain operator: submits batch roots and records return requests.
+// Message inclusion proofs are still verified by the production L1MessageRoot.
 contract RecordingEraChain {
     // Thrown when a caller is not authorized to operate the modeled boundary.
     error RecordingEraChain__Unauthorized(address caller);
 
-    // The real Bridgehub permitted to enqueue requests and query message acceptance.
+    // The real Bridgehub permitted to register this chain and enqueue requests.
     address public immutable BRIDGEHUB;
-    // The test permitted to approve messages emitted by the Era router.
+    // The test permitted to submit batch roots for messages emitted by the Era router.
     address public immutable TEST_ADMIN;
+    uint256 public immutable CHAIN_ID;
+    bytes32 public immutable BASE_TOKEN_ASSET_ID;
 
     // The encoded L2 transaction requests received from Bridgehub.
     bytes[] private requests;
-    // The exact withdrawal message hashes accepted by the simulated proof boundary.
-    mapping(bytes32 withdrawalHash => bool accepted) private acceptedWithdrawals;
 
-    constructor(address _bridgehub, address _testAdmin) {
+    constructor(address _bridgehub, address _testAdmin, uint256 _chainId, bytes32 _baseTokenAssetId) {
         BRIDGEHUB = _bridgehub;
         TEST_ADMIN = _testAdmin;
+        CHAIN_ID = _chainId;
+        BASE_TOKEN_ASSET_ID = _baseTokenAssetId;
     }
 
     // Returns the number of queued L2 requests.
@@ -34,23 +37,36 @@ contract RecordingEraChain {
         return abi.decode(requests[_index], (BridgehubL2TransactionRequest));
     }
 
-    // Reports exact message acceptance; Merkle-proof bytes are deliberately ignored.
-    function proveL2MessageInclusion(
-        uint256 _batchNumber,
-        uint256 _messageIndex,
-        L2Message calldata _message,
-        bytes32[] calldata
-    ) external view returns (bool) {
-        _revertIfCallerIsNotBridgehub();
-        return acceptedWithdrawals[keccak256(abi.encode(_batchNumber, _messageIndex, _message))];
+    function getChainId() external view returns (uint256) {
+        return CHAIN_ID;
     }
 
-    // Accepts an exact recorded message at the simulated inclusion-proof boundary.
-    function acceptWithdrawal(uint256 _batchNumber, uint256 _messageIndex, L2Message calldata _message) external {
+    function getChainTypeManager() external view returns (address) {
+        return TEST_ADMIN;
+    }
+
+    function getAdmin() external view returns (address) {
+        return TEST_ADMIN;
+    }
+
+    function getBaseTokenAssetId() external view returns (bytes32) {
+        return BASE_TOKEN_ASSET_ID;
+    }
+
+    function getBridgehub() external view returns (address) {
+        return BRIDGEHUB;
+    }
+
+    function getTotalBatchesExecuted() external pure returns (uint256) {
+        return 0;
+    }
+
+    // Represents the operator submitting a proven batch, without simulating rollup execution.
+    function publishBatchRoot(address _messageRoot, uint256 _batchNumber, bytes32 _root) external {
         if (msg.sender != TEST_ADMIN) {
             revert RecordingEraChain__Unauthorized(msg.sender);
         }
-        acceptedWithdrawals[keccak256(abi.encode(_batchNumber, _messageIndex, _message))] = true;
+        L1MessageRoot(_messageRoot).addChainBatchRoot(CHAIN_ID, _batchNumber, _root);
     }
 
     // Queues the unmodified L2 request submitted by the real Bridgehub.

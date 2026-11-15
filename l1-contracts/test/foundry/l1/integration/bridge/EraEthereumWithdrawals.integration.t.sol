@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {StdStorage, stdStorage} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
@@ -14,19 +13,42 @@ import {L2AssetRouter} from "contracts/bridge/asset-router/L2AssetRouter.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {L2NativeTokenVault} from "contracts/bridge/ntv/L2NativeTokenVault.sol";
-import {INativeTokenVault} from "contracts/bridge/ntv/INativeTokenVault.sol";
+import {INativeTokenVaultBase} from "contracts/bridge/ntv/INativeTokenVaultBase.sol";
 import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
 import {IL1Nullifier, FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
-import {IBridgehub, L2TransactionRequestTwoBridgesOuter} from "contracts/bridgehub/IBridgehub.sol";
-import {ICTMDeploymentTracker} from "contracts/bridgehub/ICTMDeploymentTracker.sol";
-import {IMessageRoot} from "contracts/bridgehub/IMessageRoot.sol";
-import {BridgehubL2TransactionRequest, L2Message} from "contracts/common/Messaging.sol";
+import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
+import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
+import {L2TransactionRequestTwoBridgesOuter} from "contracts/core/bridgehub/IBridgehubBase.sol";
+import {ICTMDeploymentTracker} from "contracts/core/ctm-deployment/ICTMDeploymentTracker.sol";
+import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
+import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
+import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
+import {L2AssetTracker} from "contracts/bridge/asset-tracker/L2AssetTracker.sol";
+import {MAX_TOKEN_BALANCE} from "contracts/bridge/asset-tracker/IAssetTrackerBase.sol";
+import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
+import {IL2SharedBridgeLegacy} from "contracts/bridge/interfaces/IL2SharedBridgeLegacy.sol";
+import {MessageHashing} from "contracts/common/libraries/MessageHashing.sol";
+import {
+    BridgehubL2TransactionRequest,
+    L2Message,
+    TokenBridgingData,
+    TokenMetadata
+} from "contracts/common/Messaging.sol";
 import {ETH_TOKEN_ADDRESS, REQUIRED_L2_GAS_PRICE_PER_PUBDATA} from "contracts/common/Config.sol";
-import {WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
+import {WithdrawalAlreadyFinalized, InvalidProof} from "contracts/common/L1ContractErrors.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
-import {L2_ASSET_ROUTER_ADDR, L2_NATIVE_TOKEN_VAULT_ADDR, L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
-import {DummyBridgehubSetter} from "contracts/dev-contracts/test/DummyBridgehubSetter.sol";
+import {
+    L2_ASSET_ROUTER_ADDR,
+    L2_NATIVE_TOKEN_VAULT_ADDR,
+    L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR,
+    L2_ASSET_TRACKER_ADDR,
+    L2_COMPLEX_UPGRADER_ADDR,
+    L2_CHAIN_ASSET_HANDLER_ADDR,
+    L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT_ADDR
+} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
+import {DummyChainAssetHandler} from "contracts/dev-contracts/test/DummyChainAssetHandler.sol";
+import {RecordingEraSystemContext} from "test/helpers/RecordingEraSystemContext.sol";
 import {TestnetERC20Token} from "contracts/dev-contracts/TestnetERC20Token.sol";
 import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
@@ -34,8 +56,9 @@ import {RecordingEraMessenger} from "test/helpers/RecordingEraMessenger.sol";
 import {RecordingEraChain} from "test/helpers/RecordingEraChain.sol";
 
 // Both chains share a local EVM but have separate contracts and explicit chain-ID handoffs.
-// Only message delivery, proof acceptance and the operator queue are emulated. In particular,
-// return delivery executes the calldata produced by the real L1 router against the real L2 NTV.
+// Message delivery and the operator queue/batch submission are emulated. The real MessageRoot
+// verifies locally constructed Merkle proofs; this does not exercise rollup execution/proving.
+// Return delivery executes the real L1 router calldata against the real L2 router and vault.
 abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     error EraEthereumWithdrawalsTest__InvalidGenesis();
     error EraEthereumWithdrawalsTest__InvalidTransport();
@@ -43,7 +66,10 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     error EraEthereumWithdrawalsTest__TokenAlreadyBridged();
 
     struct SystemUnderTest {
-        DummyBridgehubSetter bridgehub;
+        L1Bridgehub bridgehub;
+        L1MessageRoot messageRoot;
+        L1AssetTracker l1Tracker;
+        L2AssetTracker eraTracker;
         L1Nullifier nullifier;
         L1AssetRouter l1Router;
         L1NativeTokenVault l1Vault;
@@ -69,6 +95,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     uint256 internal constant ZK_AMOUNT = 25 ether;
     uint256 internal constant OTHER_AMOUNT = 25e6;
     uint256 internal constant RETURN_FEE = 0.01 ether;
+    bytes32 internal constant PROOF_METADATA = bytes32(uint256(0x01010001) << 224);
+    bytes32 internal constant PROOF_SIBLING = keccak256("Unrelated log in the local batch");
 
     SystemUnderTest internal system;
     address internal eraHolder;
@@ -117,6 +145,61 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.l1Vault.tokenAddress(system.zkAssetId), address(system.bridgedZk));
         assertEq(system.l1Vault.assetId(address(system.bridgedZk)), system.zkAssetId);
         assertEq(system.l1Vault.originChainId(system.zkAssetId), ERA_CHAIN_ID);
+    }
+
+    function testFuzz_PartialLegacyMigrationPreservesAccountingThroughLaterBridgeTransfers(
+        uint256 _migrationAmount,
+        uint256 _withdrawalAmount
+    ) public {
+        _migrationAmount = _bound(_migrationAmount, 1, LEGACY_ZK_AMOUNT - 1);
+        _withdrawalAmount = _bound(_withdrawalAmount, 1, 1_000_000 ether);
+
+        _assertSettledZkAccounting(LEGACY_ZK_AMOUNT, 0, LEGACY_ZK_AMOUNT, 0);
+        vm.prank(legacyHolder);
+        system.bridgedZk.migrateBalance(_migrationAmount);
+        // Conversion changes representation, without moving escrow or spending tracker credit.
+        _assertSettledZkAccounting(LEGACY_ZK_AMOUNT - _migrationAmount, _migrationAmount, LEGACY_ZK_AMOUNT, 0);
+        assertEq(system.governanceToken.balanceOf(legacyHolder), _migrationAmount);
+
+        _finalizeWithdrawal(_initiateEraWithdrawal(system.eraZk, ethereumRecipient, _withdrawalAmount));
+        _assertSettledZkAccounting(
+            LEGACY_ZK_AMOUNT - _migrationAmount,
+            _migrationAmount + _withdrawalAmount,
+            LEGACY_ZK_AMOUNT + _withdrawalAmount,
+            0
+        );
+        assertEq(system.governanceToken.balanceOf(ethereumRecipient), _withdrawalAmount);
+
+        uint256 _remainingLegacy = LEGACY_ZK_AMOUNT - _migrationAmount;
+        _requestReturnToEra(system.zkAssetId, address(system.bridgedZk), legacyHolder, _remainingLegacy);
+        _deliverLatestRequestOnEra();
+        _assertSettledZkAccounting(
+            0,
+            _migrationAmount + _withdrawalAmount,
+            LEGACY_ZK_AMOUNT + _withdrawalAmount,
+            _remainingLegacy
+        );
+        assertEq(system.eraZk.balanceOf(eraRecipient), _remainingLegacy);
+        assertEq(system.governanceToken.balanceOf(legacyHolder), _migrationAmount);
+    }
+
+    function testFuzz_EraWithdrawalsSucceedAfterAllLegacyZkIsMigrated(uint256 _amount) public {
+        _amount = _bound(_amount, 1, 1_000_000 ether);
+        vm.prank(legacyHolder);
+        system.bridgedZk.migrateBalance(LEGACY_ZK_AMOUNT);
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT, LEGACY_ZK_AMOUNT, 0);
+
+        FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(system.eraZk, ethereumRecipient, _amount);
+        _finalizeWithdrawal(_withdrawal);
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT + _amount, LEGACY_ZK_AMOUNT + _amount, 0);
+        assertEq(system.governanceToken.balanceOf(legacyHolder), LEGACY_ZK_AMOUNT);
+        assertEq(system.governanceToken.balanceOf(ethereumRecipient), _amount);
+        assertEq(system.bridgedZk.balanceOf(legacyHolder), 0);
+        assertEq(system.bridgedZk.balanceOf(ethereumRecipient), 0);
+
+        vm.expectRevert(WithdrawalAlreadyFinalized.selector);
+        _finalizeWithdrawal(_withdrawal);
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT + _amount, LEGACY_ZK_AMOUNT + _amount, 0);
     }
 
     function testFuzz_EraNonZkTokensReturnToEraAfterBeingWithdrawnToEthereum(uint256 _amount) public {
@@ -211,7 +294,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.eraZk.balanceOf(address(system.eraVault)), 0);
         assertEq(system.eraZk.totalSupply(), LEGACY_ZK_AMOUNT);
         assertEq(system.governanceToken.totalSupply(), 0);
-        assertEq(system.l1Vault.chainBalance(ERA_CHAIN_ID, system.zkAssetId), 0);
+        assertEq(system.l1Tracker.chainBalance(L1_CHAIN_ID, system.zkAssetId), 0);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId), MAX_TOKEN_BALANCE);
     }
 
     function test_LegacyNonZkBalancesBurnOnEthereumAndReleaseOriginalTokensOnEra() public {
@@ -224,7 +308,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.eraOther.balanceOf(address(system.eraVault)), 0);
         assertEq(system.eraOther.totalSupply(), LEGACY_OTHER_AMOUNT);
         assertEq(system.governanceToken.totalSupply(), 0);
-        assertEq(system.l1Vault.chainBalance(ERA_CHAIN_ID, system.otherAssetId), 0);
+        assertEq(system.l1Tracker.chainBalance(L1_CHAIN_ID, system.otherAssetId), 0);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.otherAssetId), MAX_TOKEN_BALANCE);
     }
 
     function test_RevertIf_GovernanceOnlyRecipientsTryToReturnTheOriginalEraZkAsset() public {
@@ -237,8 +322,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         vm.deal(ethereumRecipient, RETURN_FEE);
         uint256 _vaultEthBefore = address(system.l1Vault).balance;
         bytes32 _ethAssetId = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
-        uint256 _chainBalanceBefore = system.l1Vault.chainBalance(ERA_CHAIN_ID, _ethAssetId);
-        uint256 _zkChainBalanceBefore = system.l1Vault.chainBalance(ERA_CHAIN_ID, system.zkAssetId);
+        uint256 _chainBalanceBefore = system.l1Tracker.chainBalance(ERA_CHAIN_ID, _ethAssetId);
+        uint256 _zkChainBalanceBefore = system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId);
         uint256 _requestCountBefore = system.chain.requestCount();
 
         vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
@@ -247,8 +332,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
 
         assertEq(ethereumRecipient.balance, RETURN_FEE);
         assertEq(address(system.l1Vault).balance, _vaultEthBefore);
-        assertEq(system.l1Vault.chainBalance(ERA_CHAIN_ID, _ethAssetId), _chainBalanceBefore);
-        assertEq(system.l1Vault.chainBalance(ERA_CHAIN_ID, system.zkAssetId), _zkChainBalanceBefore);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, _ethAssetId), _chainBalanceBefore);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId), _zkChainBalanceBefore);
         assertEq(system.chain.requestCount(), _requestCountBefore);
         assertEq(system.bridgedZk.balanceOf(ethereumRecipient), 0);
         assertEq(system.bridgedZk.totalSupply(), LEGACY_ZK_AMOUNT);
@@ -258,35 +343,79 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.eraZk.balanceOf(eraRecipient), 0);
     }
 
-    function test_AFailedGovernanceMintCanBeRetriedOncePermissionIsRestored() public {
+    function test_AFailedWithdrawalAfterFullMigrationRollsBackTrackerAccountingBeforeRetry() public {
+        vm.prank(legacyHolder);
+        system.bridgedZk.migrateBalance(LEGACY_ZK_AMOUNT);
         FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(system.eraZk, ethereumRecipient, ZK_AMOUNT);
-        vm.chainId(L1_CHAIN_ID);
         system.governanceToken.revokeRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedZk));
 
         vm.expectRevert(_governanceMintUnauthorizedError());
         _finalizeWithdrawal(_withdrawal);
-
-        assertFalse(
-            system.nullifier.isWithdrawalFinalized(ERA_CHAIN_ID, _withdrawal.l2BatchNumber, _withdrawal.l2MessageIndex)
-        );
-        assertEq(system.governanceToken.balanceOf(ethereumRecipient), 0);
-        assertEq(system.governanceToken.totalSupply(), 0);
-        assertEq(system.bridgedZk.totalSupply(), LEGACY_ZK_AMOUNT);
-        assertEq(system.eraZk.balanceOf(address(system.eraVault)), LEGACY_ZK_AMOUNT + ZK_AMOUNT);
+        _assertUnclaimedWithdrawalAfterMigration(_withdrawal);
 
         system.governanceToken.grantRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedZk));
         _finalizeWithdrawal(_withdrawal);
-        assertTrue(
-            system.nullifier.isWithdrawalFinalized(ERA_CHAIN_ID, _withdrawal.l2BatchNumber, _withdrawal.l2MessageIndex)
-        );
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT + ZK_AMOUNT, LEGACY_ZK_AMOUNT + ZK_AMOUNT, 0);
         assertEq(system.governanceToken.balanceOf(ethereumRecipient), ZK_AMOUNT);
-        assertEq(system.governanceToken.totalSupply(), ZK_AMOUNT);
 
         vm.expectRevert(WithdrawalAlreadyFinalized.selector);
         _finalizeWithdrawal(_withdrawal);
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT + ZK_AMOUNT, LEGACY_ZK_AMOUNT + ZK_AMOUNT, 0);
+    }
+
+    function test_AnInvalidWithdrawalProofAfterMigrationPreservesTrackerAccounting() public {
+        vm.prank(legacyHolder);
+        system.bridgedZk.migrateBalance(LEGACY_ZK_AMOUNT);
+        FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(system.eraZk, ethereumRecipient, ZK_AMOUNT);
+        _withdrawal.merkleProof[1] = bytes32(uint256(PROOF_SIBLING) ^ 1);
+        vm.expectRevert(InvalidProof.selector);
+        _finalizeWithdrawal(_withdrawal);
+        _assertUnclaimedWithdrawalAfterMigration(_withdrawal);
+
+        _withdrawal.merkleProof[1] = PROOF_SIBLING;
+        _finalizeWithdrawal(_withdrawal);
+        _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT + ZK_AMOUNT, LEGACY_ZK_AMOUNT + ZK_AMOUNT, 0);
         assertEq(system.governanceToken.balanceOf(ethereumRecipient), ZK_AMOUNT);
-        assertEq(system.governanceToken.totalSupply(), ZK_AMOUNT);
-        assertEq(system.bridgedZk.totalSupply(), LEGACY_ZK_AMOUNT);
+    }
+
+    // This conservation equation is scoped to this fixture: governance supply is minted only by
+    // conversions and ZK withdrawals. It is not a global invariant for unrelated governance mints.
+    function _assertSettledZkAccounting(
+        uint256 _legacySupply,
+        uint256 _governanceSupply,
+        uint256 _withdrawnFromEra,
+        uint256 _returnedToEra
+    ) internal view {
+        uint256 _escrow = _withdrawnFromEra - _returnedToEra;
+        assertTrue(system.l1Tracker.isAssetRegistered(system.zkAssetId));
+        assertTrue(system.eraTracker.isAssetRegistered(system.zkAssetId));
+        assertEq(system.bridgedZk.totalSupply(), _legacySupply);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply);
+        assertEq(system.eraZk.balanceOf(address(system.eraVault)), _escrow);
+        assertEq(system.l1Tracker.chainBalance(L1_CHAIN_ID, system.zkAssetId), _escrow);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId), MAX_TOKEN_BALANCE - _escrow);
+        assertEq(system.eraTracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId), MAX_TOKEN_BALANCE - _escrow);
+        assertEq(_legacySupply + _governanceSupply, _escrow);
+        (uint256 _withdrawn, uint256 _returned) = system.eraTracker.interopInfo(system.zkAssetId);
+        assertEq(_withdrawn, _withdrawnFromEra);
+        assertEq(_returned, _returnedToEra);
+    }
+
+    function _assertUnclaimedWithdrawalAfterMigration(FinalizeL1DepositParams memory _withdrawal) internal view {
+        assertFalse(
+            system.nullifier.isWithdrawalFinalized(ERA_CHAIN_ID, _withdrawal.l2BatchNumber, _withdrawal.l2MessageIndex)
+        );
+        assertEq(system.bridgedZk.totalSupply(), 0);
+        assertEq(system.governanceToken.totalSupply(), LEGACY_ZK_AMOUNT);
+        assertEq(system.governanceToken.balanceOf(legacyHolder), LEGACY_ZK_AMOUNT);
+        assertEq(system.governanceToken.balanceOf(ethereumRecipient), 0);
+        assertEq(system.l1Tracker.chainBalance(L1_CHAIN_ID, system.zkAssetId), LEGACY_ZK_AMOUNT);
+        assertEq(system.l1Tracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId), MAX_TOKEN_BALANCE - LEGACY_ZK_AMOUNT);
+        assertEq(system.eraZk.balanceOf(address(system.eraVault)), LEGACY_ZK_AMOUNT + ZK_AMOUNT);
+        assertEq(
+            system.eraTracker.chainBalance(ERA_CHAIN_ID, system.zkAssetId),
+            MAX_TOKEN_BALANCE - LEGACY_ZK_AMOUNT - ZK_AMOUNT
+        );
     }
 
     function _returnRequest(
@@ -351,20 +480,27 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         ) {
             revert EraEthereumWithdrawalsTest__InvalidTransport();
         }
+        uint256 _batchNumber = _messageIndex + 1;
+        bytes32[] memory _proof = new bytes32[](2);
+        _proof[0] = PROOF_METADATA;
+        _proof[1] = PROOF_SIBLING;
         _withdrawal = FinalizeL1DepositParams({
             chainId: ERA_CHAIN_ID,
-            l2BatchNumber: 2,
-            l2MessageIndex: _messageIndex,
+            l2BatchNumber: _batchNumber,
+            l2MessageIndex: 0,
             l2Sender: _message.sender,
             l2TxNumberInBatch: 0,
             message: _message.data,
-            merkleProof: new bytes32[](0)
+            merkleProof: _proof
         });
         vm.chainId(L1_CHAIN_ID);
-        system.chain.acceptWithdrawal(
-            2,
-            _messageIndex,
+        bytes32 _leaf = MessageHashing.getLeafHashFromMessage(
             L2Message({txNumberInBatch: 0, sender: _message.sender, data: _message.data})
+        );
+        system.chain.publishBatchRoot(
+            address(system.messageRoot),
+            _batchNumber,
+            keccak256(abi.encodePacked(_leaf, PROOF_SIBLING))
         );
     }
 
@@ -404,24 +540,9 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         }
         vm.chainId(L1_CHAIN_ID);
     }
-
-    // Preserve production genesis storage as well as runtime/immutables at the fixed system address.
-    // Recording constructor writes avoids hardcoded storage-layout offsets.
-    function _copyRecordedConstructorState(address _prototype, address _destination) internal {
-        (, bytes32[] memory _writtenSlots) = vm.accesses(_prototype);
-        if (_writtenSlots.length == 0 || _destination.code.length != 0) {
-            revert EraEthereumWithdrawalsTest__InvalidGenesis();
-        }
-        vm.etch(_destination, _prototype.code);
-        for (uint256 _index; _index < _writtenSlots.length; _index += 1) {
-            vm.store(_destination, _writtenSlots[_index], vm.load(_prototype, _writtenSlots[_index]));
-        }
-    }
 }
 
 contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
-    using stdStorage for StdStorage;
-
     function _fundEraToken(IERC20 _token, uint256 _amount) internal override {
         TestnetERC20Token(address(_token)).mint(eraHolder, _amount);
     }
@@ -433,8 +554,9 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory _system) {
         address _proxyAdmin = makeAddr("Withdrawal bridge proxy admin");
         address _weth = makeAddr("Withdrawal bridge WETH");
-        DummyBridgehubSetter _bridgehubImplementation = new DummyBridgehubSetter(L1_CHAIN_ID, address(this), 10);
-        _system.bridgehub = DummyBridgehubSetter(
+        bytes32 _baseTokenAssetId = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
+        L1Bridgehub _bridgehubImplementation = new L1Bridgehub(address(this), 10);
+        _system.bridgehub = L1Bridgehub(
             address(
                 new TransparentUpgradeableProxy(
                     address(_bridgehubImplementation),
@@ -443,17 +565,30 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
                 )
             )
         );
-        _system.chain = new RecordingEraChain(address(_system.bridgehub), address(this));
-        _system.bridgehub.setZKChain(ERA_CHAIN_ID, address(_system.chain));
-        bytes32 _baseTokenAssetId = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
-        stdstore
-            .target(address(_system.bridgehub))
-            .sig("baseTokenAssetId(uint256)")
-            .with_key(ERA_CHAIN_ID)
-            .checked_write(_baseTokenAssetId);
-
+        DummyChainAssetHandler _chainAssetHandler = new DummyChainAssetHandler();
+        L1MessageRoot _messageRootImplementation = new L1MessageRoot(
+            address(_system.bridgehub),
+            ERA_CHAIN_ID,
+            address(_chainAssetHandler)
+        );
+        _system.messageRoot = L1MessageRoot(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(_messageRootImplementation),
+                    _proxyAdmin,
+                    abi.encodeCall(_messageRootImplementation.initialize, ())
+                )
+            )
+        );
+        _system.chain = new RecordingEraChain(
+            address(_system.bridgehub),
+            address(this),
+            ERA_CHAIN_ID,
+            _baseTokenAssetId
+        );
         L1Nullifier _nullifierImplementation = new L1Nullifier(
-            IBridgehub(address(_system.bridgehub)),
+            IL1Bridgehub(address(_system.bridgehub)),
+            IMessageRootBase(address(_system.messageRoot)),
             ERA_CHAIN_ID,
             address(_system.chain)
         );
@@ -503,16 +638,35 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
                 )
             )
         );
-        _system.l1Router.setNativeTokenVault(INativeTokenVault(address(_system.l1Vault)));
-        _system.nullifier.setL1AssetRouter(address(_system.l1Router));
-        _system.nullifier.setL1NativeTokenVault(IL1NativeTokenVault(address(_system.l1Vault)));
-        _system.l1Vault.registerEthToken();
         _system.bridgehub.setAddresses(
             address(_system.l1Router),
             ICTMDeploymentTracker(address(0)),
-            IMessageRoot(address(0)),
+            IMessageRootBase(address(_system.messageRoot)),
+            address(_chainAssetHandler),
             address(0)
         );
+        L1AssetTracker _trackerImplementation = new L1AssetTracker(
+            address(_system.bridgehub),
+            address(_system.l1Vault),
+            address(_system.messageRoot)
+        );
+        _system.l1Tracker = L1AssetTracker(
+            address(
+                new TransparentUpgradeableProxy(
+                    address(_trackerImplementation),
+                    _proxyAdmin,
+                    abi.encodeCall(_trackerImplementation.initialize, (address(this)))
+                )
+            )
+        );
+        _system.l1Tracker.setAddresses();
+        _system.l1Vault.setAssetTracker(address(_system.l1Tracker));
+        _system.l1Router.setNativeTokenVault(INativeTokenVaultBase(address(_system.l1Vault)));
+        _system.nullifier.setL1AssetRouter(address(_system.l1Router));
+        _system.nullifier.setL1NativeTokenVault(IL1NativeTokenVault(address(_system.l1Vault)));
+        _system.l1Vault.registerEthToken();
+        _system.bridgehub.addChainTypeManager(address(this));
+        _system.bridgehub.registerAlreadyDeployedZKChain(ERA_CHAIN_ID, address(_system.chain));
         _system.governanceToken = _deployL1ZkTokenBytecodeFixture();
 
         _installEraContracts(_system, _baseTokenAssetId, _weth);
@@ -523,44 +677,47 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         vm.chainId(ERA_CHAIN_ID);
         address _aliasedOwner = AddressAliasHelper.applyL1ToL2Alias(address(this));
         UpgradeableBeacon _eraBeacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
-        vm.record();
-        L2AssetRouter _routerPrototype = new L2AssetRouter(
+        // Code installation models genesis deployment. All state is initialized through production entrypoints.
+        vm.etch(L2_ASSET_ROUTER_ADDR, address(new L2AssetRouter()).code);
+        vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, address(new L2NativeTokenVault()).code);
+        vm.etch(L2_ASSET_TRACKER_ADDR, address(new L2AssetTracker()).code);
+        vm.etch(L2_CHAIN_ASSET_HANDLER_ADDR, address(new DummyChainAssetHandler()).code);
+        vm.etch(L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT_ADDR, address(new RecordingEraSystemContext(L1_CHAIN_ID)).code);
+        _system.eraRouter = L2AssetRouter(L2_ASSET_ROUTER_ADDR);
+        _system.eraVault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);
+        _system.eraTracker = L2AssetTracker(L2_ASSET_TRACKER_ADDR);
+        vm.startPrank(L2_COMPLEX_UPGRADER_ADDR);
+        _system.eraTracker.initL2(L1_CHAIN_ID, _baseTokenAssetId, false);
+        _system.eraRouter.initL2(
             L1_CHAIN_ID,
             ERA_CHAIN_ID,
-            address(_system.l1Router),
-            address(0),
+            IL1AssetRouter(address(_system.l1Router)),
+            IL2SharedBridgeLegacy(address(0)),
             _baseTokenAssetId,
             _aliasedOwner
         );
-        _copyRecordedConstructorState(address(_routerPrototype), L2_ASSET_ROUTER_ADDR);
-        vm.record();
-        L2NativeTokenVault _vaultPrototype = new L2NativeTokenVault(
+        _system.eraVault.initL2(
             L1_CHAIN_ID,
             _aliasedOwner,
             bytes32(uint256(1)),
             address(0),
             address(_eraBeacon),
-            true,
             _weth,
-            _baseTokenAssetId
+            TokenBridgingData({assetId: _baseTokenAssetId, originChainId: L1_CHAIN_ID, originToken: ETH_TOKEN_ADDRESS}),
+            TokenMetadata({name: "Ether", symbol: "ETH", decimals: 18})
         );
-        _copyRecordedConstructorState(address(_vaultPrototype), L2_NATIVE_TOKEN_VAULT_ADDR);
-        _system.eraRouter = L2AssetRouter(L2_ASSET_ROUTER_ADDR);
-        _system.eraVault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);
+        vm.stopPrank();
         if (
             _system.eraRouter.owner() != _aliasedOwner ||
-            _system.eraRouter.L1_ASSET_ROUTER() != address(_system.l1Router) ||
+            address(_system.eraRouter.L1_ASSET_ROUTER()) != address(_system.l1Router) ||
             _system.eraRouter.assetHandlerAddress(_baseTokenAssetId) != L2_NATIVE_TOKEN_VAULT_ADDR ||
             _system.eraVault.owner() != _aliasedOwner ||
-            address(_system.eraVault.bridgedTokenBeacon()) != address(_eraBeacon) ||
-            address(_system.eraVault.ASSET_ROUTER()) != L2_ASSET_ROUTER_ADDR
+            address(_system.eraVault.bridgedTokenBeacon()) != address(_eraBeacon)
         ) {
             revert EraEthereumWithdrawalsTest__InvalidGenesis();
         }
-        RecordingEraMessenger _messenger = new RecordingEraMessenger();
-        vm.etch(L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR, address(_messenger).code);
+        vm.etch(L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR, address(new RecordingEraMessenger()).code);
         _system.messenger = RecordingEraMessenger(L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR);
-        // These are external ERC20 dependencies, not fixtures for the real Era ZK implementation.
         _system.eraZk = new TestnetERC20Token("Era ZK dependency", "ZK", 18);
         _system.eraOther = new TestnetERC20Token("Era non-ZK dependency", "OTHER", 6);
         _system.eraNewOther = new TestnetERC20Token("New Era non-ZK dependency", "NEW", 6);

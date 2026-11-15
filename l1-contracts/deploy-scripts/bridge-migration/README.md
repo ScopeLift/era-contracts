@@ -106,8 +106,11 @@ forge test --match-path '**/EraEthereumWithdrawals.integration.t.sol' -vv
 The local suite runs production bridge contracts for Ethereum and Era in one EVM, switching chain IDs
 only when delivering messages. Its messenger records the actual Era withdrawal payload, and its test
 chain records the actual Bridgehub return request. The helpers deliver those bytes to the real receiving
-router and vault; they do not mint tokens or simulate recipient payouts. Proof acceptance and message
-delivery are emulated, so this suite does not test rollup batch execution, Merkle proofs, or live settlement.
+router and vault; they do not mint tokens or simulate recipient payouts. The v0.31.2 setup uses the real
+L1 and L2 asset trackers and initializes the Era contracts through their production `initL2` entrypoints.
+The real `L1MessageRoot` verifies locally constructed Merkle proofs, including rejection of a corrupted
+proof. Operator submission of batch roots and message delivery are emulated; this suite does not verify
+rollup execution, rollup proving, or Gateway settlement.
 
 The tests cover direct ZK payouts into `L1ZkToken`, ordinary non-ZK minting through the same upgraded
 beacon, rejection of non-ZK balance migration, and return of both existing legacy ZK and non-ZK balances
@@ -115,6 +118,15 @@ to their original Era tokens. They also check that governance-only holders canno
 Era-ZK asset, failed governance mints can be retried after permission is granted, and finalized withdrawals
 cannot be replayed. Legacy balances and their Era escrow backing are created through real pre-upgrade
 withdrawals rather than injected into storage.
+
+The migration regressions cover partial conversion followed by withdrawal and return of the remaining
+legacy tokens, and full conversion to zero legacy supply followed by another withdrawal. They verify
+that conversion leaves both trackers and Era escrow unchanged, and that subsequent transfers update
+tracked balances and escrow by the transferred amount. Failed governance minting and invalid proofs
+leave the withdrawal unclaimed and L1 accounting unchanged, allowing retry. The supply-conservation
+assertion is scoped to this fixture, where governance tokens are minted only by conversion or bridge
+withdrawals; unrelated governance minting is outside that equation. Legacy ZK must already be registered
+with the active L1 tracker before balance migration begins.
 
 This preserves legacy return bridging; it does not prohibit depositing `L1ZkToken` as a separately
 registered Ethereum-origin asset. The suite is included in the ordinary `test:foundry` command and
@@ -138,12 +150,24 @@ The suite forks each named network at its pinned block, executes the real deploy
 concretes, and applies their calldata as the authorized token administrator and beacon owner. This
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
-bridged-ZK proxy and finalize through those deployed contracts. Those checks mock only the exact
-message-inclusion approval. A non-ZK proxy is registered through the real vault and uses the same upgraded
-beacon. These checks verify Ethereum payout wiring; the local suite verifies receipt of return transfers
-on Era.
+bridged-ZK proxy, require ZK to be registered with the active tracker, and finalize through those deployed
+contracts on Mainnet. The Mainnet script suite is pinned to block `26,421,707`, where the v31 tracker and ZK
+registration were observed. Those checks mock only the exact `MessageRoot.proveL2MessageInclusionShared`
+approval; proof parsing and tracker calls remain real. Synthetic proofs model direct L1 settlement.
+Legacy holder funding goes through the real withdrawal path before upgrading, preserving tracker
+accounting. A regression then migrates the holder and checks that the next withdrawal increases the L1
+tracker balance while reducing the Era balance, without recreating legacy supply. A non-ZK proxy is
+registered through the real vault and uses the same upgraded beacon. These checks verify Ethereum payout
+wiring; the local suite verifies receipt of return transfers on Era. Both network pins require archive
+state access from the supplied RPCs.
 
-The `BridgedZkMigrationUpgradeMainnetLocalUpgrade` case forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
+The retained Sepolia snapshot at block `12,005,100` predates the tracker upgrade. It keeps its original
+Bridgehub proof boundary and vault accounting assertions, so it remains a deployment-script/token
+regression rather than evidence for v31 tracker behavior. Advance that pin and remove its explicit
+pre-v31 adapter when Sepolia has the matching protocol deployed.
+
+The separate historical `BridgedZkMigrationUpgradeMainnetLocalUpgrade` case retains the pre-v31
+Bridgehub interface and forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
 [`EraZkWithdrawalProofFixture.sol`](../../test/fixtures/EraZkWithdrawalProofFixture.sol). It verifies the
 original proof through the deployed Bridgehub, rejects a corrupted proof without consuming the withdrawal,
 then finalizes once into governance tokens and rejects replay. No proof calls, batch roots, or withdrawal
