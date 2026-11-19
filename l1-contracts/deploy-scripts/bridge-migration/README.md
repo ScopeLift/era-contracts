@@ -149,7 +149,7 @@ concretes, and applies their calldata as the authorized token administrator and 
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
 bridged-ZK proxy, require ZK to be registered with the active tracker, and finalize through those deployed
-contracts on Mainnet. The Mainnet script suite is pinned to block `26,422,474`, where the v31 tracker is
+contracts on Mainnet and Sepolia staging. The Mainnet script suite is pinned to block `26,422,474`, where the v31 tracker is
 active, ZK is registered, and the real withdrawal fixture below has an executed batch root but remains
 unclaimed. Those synthetic checks mock only the exact `MessageRoot.proveL2MessageInclusionShared`
 approval; proof parsing and tracker calls remain real. Synthetic proofs model direct L1 settlement.
@@ -157,7 +157,7 @@ Legacy holder funding goes through the real withdrawal path before upgrading, pr
 accounting. A regression then migrates the holder and checks that the next withdrawal increases the L1
 tracker balance while reducing the Era balance, without recreating legacy supply. A non-ZK proxy is
 registered through the real vault and uses the same upgraded beacon. These checks verify Ethereum payout
-wiring; the local suite verifies receipt of return transfers on Era. Both pins require archive state.
+wiring; the local suite verifies receipt of return transfers on Era. All fork pins require archive state.
 
 The Mainnet script suite also runs a separate **real-proof migration regression** using
 [`EraZkWithdrawalV31ProofFixture.sol`](../../test/fixtures/EraZkWithdrawalV31ProofFixture.sol).
@@ -176,10 +176,23 @@ Keep this fixture's fork block, message, proof, and root together. Its comments 
 Ethereum execution transaction, block hash, and RPC capture methods. Verify that any replacement batch
 is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
-The Sepolia suite forks Ethereum block `12,005,100` and uses the deployment configuration for public Era
+The public Sepolia suite forks Ethereum block `12,005,100` and uses the deployment configuration for public Era
 Sepolia (chain `300`), not Matter Labs' separate Era testnet (chain `301`). The public deployment predates
 v31, so the synthetic withdrawals mock the Bridgehub inclusion query but execute the deployed bridge and
-check recipient balances, token supply, and finalization. Real-proof and v31 tracker coverage is Mainnet-only.
+check recipient balances, token supply, and finalization.
+
+The Sepolia staging suite uses the chain `499` ZK proxy and shared beacon at Sepolia block `12,171,000`.
+It runs the same migration, withdrawal, tracker, and replay assertions as Mainnet. Its real 1 ZK withdrawal
+comes from batch `66283`, before the staging v31 marker `79365`. The deployed MessageRoot verifies it using
+the chain diamond's historical log root. The synthetic withdrawal exercises post-v31 accounting on the
+same fork. The staging L2 RPC is needed only to refresh the checked-in proof.
+[Staging proof fixture](../../test/fixtures/EraZkWithdrawalSepoliaStageProofFixture.sol)
+
+To run just staging, export an archive-capable `SEPOLIA_RPC_URL` and run from `l1-contracts`:
+
+```sh
+forge test --match-contract BridgedZkMigrationUpgradeSepoliaStageScript -vv
+```
 
 **Temporary L1 token dependency:** the unit and fork tests share the deployment helper in
 `test/fixtures/L1ZkTokenFixture.sol`. It creates an implementation with the checked-in token runtime
@@ -187,8 +200,8 @@ and atomically initializes a transparent proxy. Once the actual `L1ZkToken` depl
 replace the fixture helper with the real token deployment script or deployed proxy address. An
 already-deployed token also requires updates to the fork setup.
 
-- Advance the relevant fork pin past deployment and recheck the beacon configuration. If a new Mainnet pin
-  is after the real withdrawal was claimed, update the fixture and pin together.
+- Advance the relevant fork pin past deployment and recheck the beacon configuration. If a new fork pin
+  is after its real withdrawal was claimed, update the fixture and pin together.
 - Update both the setup role check and the grant helper to use its real role administrator.
 - Capture initial supplies and balances, then assert migration deltas instead of assuming zero supply.
 - Ensure the missing-permission case starts without the bridged proxy's minter role, revoking it on the

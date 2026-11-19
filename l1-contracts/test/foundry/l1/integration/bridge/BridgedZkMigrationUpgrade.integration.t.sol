@@ -6,6 +6,12 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 import {EraZkWithdrawalV31ProofFixture} from "test/fixtures/EraZkWithdrawalV31ProofFixture.sol";
+import {EraZkWithdrawalSepoliaStageProofFixture as Stage} from "test/fixtures/EraZkWithdrawalSepoliaStageProofFixture.sol";
+import {
+    DeploySepoliaStageBridgeMigration,
+    GenerateSepoliaStageBridgeMigrationCalldata
+} from "test/helpers/SepoliaStageBridgeMigrationScripts.sol";
+import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
@@ -361,7 +367,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
             });
     }
 
-    // The retained Sepolia snapshot predates v31; Mainnet exercises the new tracker path.
+    // Only the public Era Sepolia deployment uses the pre-v31 bridge.
     function _usesPreV31Bridge() internal pure virtual returns (bool) {
         return false;
     }
@@ -397,7 +403,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
             }
         }
         _validateForkDependency(address(_bridge.bridgehub), "Bridgehub", system.networkPrefix);
-        _bridge.eraChainId = _bridge.router.ERA_CHAIN_ID();
+        _bridge.eraChainId = _withdrawalChainId(_bridge.router);
         _bridge.zkAssetId = DataEncoding.encodeNTVAssetId(_bridge.eraChainId, system.bridgedToken.originToken());
 
         if (
@@ -477,9 +483,8 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
                     vm.toString(_dependency),
                     " on fork block ",
                     vm.toString(block.number),
-                    "; check the configured address, fork block, and historical state support of ",
-                    _networkPrefix,
-                    "_RPC_URL"
+                    "; check the configured address, fork block, and archive RPC for ",
+                    _networkPrefix
                 )
             );
         }
@@ -550,6 +555,10 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         }
         deployedBridge.nullifier.finalizeDeposit(_params);
         vm.clearMockedCalls();
+    }
+
+    function _withdrawalChainId(L1AssetRouter _router) internal view virtual returns (uint256) {
+        return _router.ERA_CHAIN_ID();
     }
 
     function _setUpNetwork() internal virtual;
@@ -681,9 +690,16 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
     }
 }
 
-abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeTest, EraZkWithdrawalV31ProofFixture {
-    error BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture();
-    error BridgedZkMigrationUpgradeV31Test__MissingLegacyBalance();
+abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeTest {
+    error BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(string reason);
+    error BridgedZkMigrationUpgradeV31Test__MissingLegacyBalance(address holder);
+
+    struct RealWithdrawal {
+        FinalizeL1DepositParams params;
+        address legacyHolder;
+        address recipient;
+        uint256 amount;
+    }
 
     struct MigrationWithdrawalState {
         uint256 holderLegacyBalance;
@@ -725,68 +741,74 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
         );
     }
 
-    function test_ARealV31EraWithdrawalPreservesTrackerAccountingAfterLegacyMigration() public {
-        FinalizeL1DepositParams memory _withdrawal = _getRealV31EraZkWithdrawal();
-        _revertIfRealV31WithdrawalFixtureIsInvalid(_withdrawal);
-        MigrationWithdrawalState memory _before = _readMigrationWithdrawalState();
+    function test_ARealEraWithdrawalPreservesTrackerAccountingAfterLegacyMigration() public {
+        RealWithdrawal memory _fixture = _getRealWithdrawalFixture();
+        FinalizeL1DepositParams memory _withdrawal = _fixture.params;
+        _revertIfRealWithdrawalIsInvalid(_withdrawal);
+        MigrationWithdrawalState memory _before = _readMigrationWithdrawalState(_fixture);
         if (_before.holderLegacyBalance == 0) {
-            revert BridgedZkMigrationUpgradeV31Test__MissingLegacyBalance();
+            revert BridgedZkMigrationUpgradeV31Test__MissingLegacyBalance(_fixture.legacyHolder);
         }
 
         // Upgrade through the generated governance calldata, then migrate an existing holder's entire balance.
         // Use actually tracked legacy supply: fabricating a token balance would invalidate the accounting checks.
         _grantMintingPermissionThenUpgradeBeacon();
-        vm.prank(V31_LEGACY_HOLDER);
+        vm.prank(_fixture.legacyHolder);
         system.bridgedToken.migrateBalance(_before.holderLegacyBalance);
-        _assertMigrationWithdrawalState(_before, 0);
+        _assertMigrationWithdrawalState(_fixture, _before, 0);
 
         // A corrupted sibling must fail against the deployed MessageRoot without consuming the claim or tracker credit.
         uint256 _lastProofIndex = _withdrawal.merkleProof.length - 1;
         bytes32 _originalProofWord = _withdrawal.merkleProof[_lastProofIndex];
         _withdrawal.merkleProof[_lastProofIndex] = _originalProofWord ^ bytes32(uint256(1));
-        _expectRealV31MessageInclusion(_withdrawal);
+        _expectRealMessageInclusion(_withdrawal);
         vm.expectRevert(InvalidProof.selector);
         deployedBridge.nullifier.finalizeDeposit(_withdrawal);
-        _assertMigrationWithdrawalState(_before, 0);
+        _assertMigrationWithdrawalState(_fixture, _before, 0);
 
         // The unmodified proof now releases governance tokens through the real nullifier, router, vault, and tracker.
         _withdrawal.merkleProof[_lastProofIndex] = _originalProofWord;
-        _expectRealV31MessageInclusion(_withdrawal);
+        _expectRealMessageInclusion(_withdrawal);
         deployedBridge.nullifier.finalizeDeposit(_withdrawal);
-        _assertMigrationWithdrawalState(_before, V31_WITHDRAWAL_AMOUNT);
+        _assertMigrationWithdrawalState(_fixture, _before, _fixture.amount);
 
         vm.expectRevert(WithdrawalAlreadyFinalized.selector);
         deployedBridge.nullifier.finalizeDeposit(_withdrawal);
-        _assertMigrationWithdrawalState(_before, V31_WITHDRAWAL_AMOUNT);
+        _assertMigrationWithdrawalState(_fixture, _before, _fixture.amount);
     }
 
-    function _readMigrationWithdrawalState() internal view returns (MigrationWithdrawalState memory) {
+    function _getRealWithdrawalFixture() internal view virtual returns (RealWithdrawal memory);
+
+    function _readMigrationWithdrawalState(
+        RealWithdrawal memory _fixture
+    ) internal view returns (MigrationWithdrawalState memory) {
         return
             MigrationWithdrawalState({
-                holderLegacyBalance: system.bridgedToken.balanceOf(V31_LEGACY_HOLDER),
-                recipientLegacyBalance: system.bridgedToken.balanceOf(V31_WITHDRAWAL_RECIPIENT),
+                holderLegacyBalance: system.bridgedToken.balanceOf(_fixture.legacyHolder),
+                recipientLegacyBalance: system.bridgedToken.balanceOf(_fixture.recipient),
                 legacySupply: system.bridgedToken.totalSupply(),
-                holderGovernanceBalance: system.governanceToken.balanceOf(V31_LEGACY_HOLDER),
-                recipientGovernanceBalance: system.governanceToken.balanceOf(V31_WITHDRAWAL_RECIPIENT),
+                holderGovernanceBalance: system.governanceToken.balanceOf(_fixture.legacyHolder),
+                recipientGovernanceBalance: system.governanceToken.balanceOf(_fixture.recipient),
                 governanceSupply: system.governanceToken.totalSupply(),
-                l1Balance: deployedBridge.tracker.chainBalance(block.chainid, V31_WITHDRAWAL_ASSET_ID),
-                eraBalance: deployedBridge.tracker.chainBalance(V31_WITHDRAWAL_CHAIN_ID, V31_WITHDRAWAL_ASSET_ID)
+                l1Balance: deployedBridge.tracker.chainBalance(block.chainid, deployedBridge.zkAssetId),
+                eraBalance: deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId)
             });
     }
 
     function _assertMigrationWithdrawalState(
+        RealWithdrawal memory _fixture,
         MigrationWithdrawalState memory _before,
         uint256 _withdrawnAmount
     ) internal view {
-        assertEq(system.bridgedToken.balanceOf(V31_LEGACY_HOLDER), 0);
-        assertEq(system.bridgedToken.balanceOf(V31_WITHDRAWAL_RECIPIENT), _before.recipientLegacyBalance);
+        assertEq(system.bridgedToken.balanceOf(_fixture.legacyHolder), 0);
+        assertEq(system.bridgedToken.balanceOf(_fixture.recipient), _before.recipientLegacyBalance);
         assertEq(system.bridgedToken.totalSupply(), _before.legacySupply - _before.holderLegacyBalance);
         assertEq(
-            system.governanceToken.balanceOf(V31_LEGACY_HOLDER),
+            system.governanceToken.balanceOf(_fixture.legacyHolder),
             _before.holderGovernanceBalance + _before.holderLegacyBalance
         );
         assertEq(
-            system.governanceToken.balanceOf(V31_WITHDRAWAL_RECIPIENT),
+            system.governanceToken.balanceOf(_fixture.recipient),
             _before.recipientGovernanceBalance + _withdrawnAmount
         );
         assertEq(
@@ -794,15 +816,15 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
             _before.governanceSupply + _before.holderLegacyBalance + _withdrawnAmount
         );
         assertEq(
-            deployedBridge.tracker.chainBalance(block.chainid, V31_WITHDRAWAL_ASSET_ID),
+            deployedBridge.tracker.chainBalance(block.chainid, deployedBridge.zkAssetId),
             _before.l1Balance + _withdrawnAmount
         );
         assertEq(
-            deployedBridge.tracker.chainBalance(V31_WITHDRAWAL_CHAIN_ID, V31_WITHDRAWAL_ASSET_ID),
+            deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId),
             _before.eraBalance - _withdrawnAmount
         );
-        assertTrue(deployedBridge.tracker.isAssetRegistered(V31_WITHDRAWAL_ASSET_ID));
-        FinalizeL1DepositParams memory _withdrawal = _getRealV31EraZkWithdrawal();
+        assertTrue(deployedBridge.tracker.isAssetRegistered(deployedBridge.zkAssetId));
+        FinalizeL1DepositParams memory _withdrawal = _fixture.params;
         assertEq(
             deployedBridge.nullifier.isWithdrawalFinalized(
                 _withdrawal.chainId,
@@ -814,7 +836,7 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
     }
 
     // Expecting the call only observes it: no response, proof, root, or claim flag is mocked or overwritten.
-    function _expectRealV31MessageInclusion(FinalizeL1DepositParams memory _withdrawal) internal {
+    function _expectRealMessageInclusion(FinalizeL1DepositParams memory _withdrawal) internal {
         vm.expectCall(
             address(deployedBridge.messageRoot),
             abi.encodeCall(
@@ -834,20 +856,27 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
         );
     }
 
-    function _revertIfRealV31WithdrawalFixtureIsInvalid(FinalizeL1DepositParams memory _withdrawal) internal view {
-        L1MessageRoot _messageRoot = L1MessageRoot(address(deployedBridge.messageRoot));
+    function _revertIfRealWithdrawalIsInvalid(FinalizeL1DepositParams memory _withdrawal) internal view {
         if (
-            deployedBridge.eraChainId != V31_WITHDRAWAL_CHAIN_ID ||
-            deployedBridge.zkAssetId != V31_WITHDRAWAL_ASSET_ID ||
-            address(deployedBridge.tracker.MESSAGE_ROOT()) != address(_messageRoot) ||
-            _messageRoot.v31UpgradeChainBatchNumber(_withdrawal.chainId) != V31_UPGRADE_BATCH_NUMBER ||
-            _withdrawal.l2BatchNumber < V31_UPGRADE_BATCH_NUMBER ||
-            _messageRoot.chainBatchRoots(_withdrawal.chainId, _withdrawal.l2BatchNumber) != V31_WITHDRAWAL_BATCH_ROOT ||
+            deployedBridge.eraChainId != _withdrawal.chainId ||
+            address(deployedBridge.tracker.MESSAGE_ROOT()) != address(deployedBridge.messageRoot)
+        ) {
+            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(
+                "Check the origin chain and tracker wiring"
+            );
+        }
+        if (
             deployedBridge.nullifier.isWithdrawalFinalized(
                 _withdrawal.chainId,
                 _withdrawal.l2BatchNumber,
                 _withdrawal.l2MessageIndex
-            ) ||
+            )
+        ) {
+            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(
+                "Choose an unclaimed withdrawal at the fork pin"
+            );
+        }
+        if (
             !deployedBridge.messageRoot.proveL2MessageInclusionShared(
                 _withdrawal.chainId,
                 _withdrawal.l2BatchNumber,
@@ -860,12 +889,34 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
                 _withdrawal.merkleProof
             )
         ) {
-            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture();
+            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(
+                "Refresh the withdrawal message and proof together"
+            );
         }
     }
 }
 
-contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeV31Test, BridgeMigrationMainnetConfig {
+contract BridgedZkMigrationUpgradeMainnetScript is
+    BridgedZkMigrationUpgradeV31Test,
+    BridgeMigrationMainnetConfig,
+    EraZkWithdrawalV31ProofFixture
+{
+    function _getRealWithdrawalFixture() internal view override returns (RealWithdrawal memory) {
+        FinalizeL1DepositParams memory _withdrawal = _getRealV31EraZkWithdrawal();
+        L1MessageRoot _root = L1MessageRoot(address(deployedBridge.messageRoot));
+        if (
+            deployedBridge.zkAssetId != V31_WITHDRAWAL_ASSET_ID ||
+            _root.v31UpgradeChainBatchNumber(_withdrawal.chainId) != V31_UPGRADE_BATCH_NUMBER ||
+            _withdrawal.l2BatchNumber < V31_UPGRADE_BATCH_NUMBER ||
+            _root.chainBatchRoots(_withdrawal.chainId, _withdrawal.l2BatchNumber) != V31_WITHDRAWAL_BATCH_ROOT
+        ) {
+            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(
+                "Check the mainnet asset ID, fork pin and post-v31 batch root"
+            );
+        }
+        return RealWithdrawal(_withdrawal, V31_LEGACY_HOLDER, V31_WITHDRAWAL_RECIPIENT, V31_WITHDRAWAL_AMOUNT);
+    }
+
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", V31_REAL_PROOF_FORK_BLOCK);
         NetworkConfig memory _config = _getNetworkConfig();
@@ -900,6 +951,47 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
                 new BridgeMigrationSepolia(),
                 new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
                 _getNetworkConfig()
+            );
+    }
+}
+
+contract BridgedZkMigrationUpgradeSepoliaStageScript is BridgedZkMigrationUpgradeV31Test {
+    function _getRealWithdrawalFixture() internal view override returns (RealWithdrawal memory) {
+        FinalizeL1DepositParams memory _withdrawal = Stage._getWithdrawal();
+        L1MessageRoot _root = L1MessageRoot(address(deployedBridge.messageRoot));
+        IGetters _chain = IGetters(deployedBridge.bridgehub.getZKChain(_withdrawal.chainId));
+        if (
+            deployedBridge.zkAssetId != Stage.ASSET_ID ||
+            _root.v31UpgradeChainBatchNumber(_withdrawal.chainId) != Stage.V31_UPGRADE_BATCH ||
+            _withdrawal.l2BatchNumber >= Stage.V31_UPGRADE_BATCH ||
+            _root.chainBatchRoots(_withdrawal.chainId, _withdrawal.l2BatchNumber) != bytes32(0) ||
+            _chain.l2LogsRootHash(_withdrawal.l2BatchNumber) != Stage.BATCH_ROOT
+        ) {
+            revert BridgedZkMigrationUpgradeV31Test__UnexpectedProofFixture(
+                "Check the staging asset ID, fork pin and pre-v31 diamond log root"
+            );
+        }
+        return RealWithdrawal(_withdrawal, Stage.LEGACY_HOLDER, Stage.RECIPIENT, Stage.AMOUNT);
+    }
+
+    // The staging router's legacy ERA_CHAIN_ID is 270. This token is registered to chain 499.
+    function _withdrawalChainId(L1AssetRouter) internal pure override returns (uint256) {
+        return Stage.ERA_CHAIN_ID;
+    }
+
+    function _setUpNetwork() internal override {
+        vm.createSelectFork("sepolia", Stage.FORK_BLOCK);
+        _validateForkChainId(Stage.SEPOLIA_CHAIN_ID, "SEPOLIA");
+    }
+
+    function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
+        return
+            _deployAndGenerateUpgradeCalldata(
+                new DeploySepoliaStageBridgeMigration(),
+                new GenerateSepoliaStageBridgeMigrationCalldata(),
+                Stage.BRIDGED_ZK_TOKEN,
+                Stage.SHARED_BEACON,
+                Stage.NETWORK_PREFIX
             );
     }
 }
