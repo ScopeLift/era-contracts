@@ -151,8 +151,9 @@ concretes, and applies their calldata as the authorized token administrator and 
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
 bridged-ZK proxy, require ZK to be registered with the active tracker, and finalize through those deployed
-contracts on Mainnet. The Mainnet script suite is pinned to block `26,421,707`, where the v31 tracker and ZK
-registration were observed. Those checks mock only the exact `MessageRoot.proveL2MessageInclusionShared`
+contracts on Mainnet. The Mainnet script suite is pinned to block `26,422,474`, where the v31 tracker is
+active, ZK is registered, and the real withdrawal fixture below has an executed batch root but remains
+unclaimed. Those synthetic checks mock only the exact `MessageRoot.proveL2MessageInclusionShared`
 approval; proof parsing and tracker calls remain real. Synthetic proofs model direct L1 settlement.
 Legacy holder funding goes through the real withdrawal path before upgrading, preserving tracker
 accounting. A regression then migrates the holder and checks that the next withdrawal increases the L1
@@ -160,6 +161,23 @@ tracker balance while reducing the Era balance, without recreating legacy supply
 registered through the real vault and uses the same upgraded beacon. These checks verify Ethereum payout
 wiring; the local suite verifies receipt of return transfers on Era. Both network pins require archive
 state access from the supplied RPCs.
+
+The Mainnet script suite also runs a separate **real-proof migration regression** using
+[`EraZkWithdrawalV31ProofFixture.sol`](../../test/fixtures/EraZkWithdrawalV31ProofFixture.sol).
+The fixture captures the original message and proof for a 43,301.1 ZK withdrawal in Era batch `520171`,
+after the v31 marker `519628`. Its batch executed in Ethereum block `26,422,474`, which is the fork pin.
+The test upgrades through the generated governance calldata, migrates an existing holder's entire legacy
+balance from the pinned state, then finalizes this withdrawal through the deployed MessageRoot,
+nullifier, router, vault, and tracker. It checks that migration leaves tracker balances unchanged,
+withdrawal credits L1 and debits Era by the withdrawn amount, and legacy supply stays reduced while
+governance tokens are minted. A corrupted proof leaves accounting and the claim flag unchanged; the
+original proof succeeds once and replay reverts. This case performs no message-inclusion mocks, token
+funding, root writes, or storage overrides. It reuses an already-executed rollup batch and does not run
+the rollup prover. The test's expected MessageRoot calls observe execution without replacing responses.
+
+Keep this fixture's fork block, message, proof, and root together. Its comments record the Era transaction,
+Ethereum execution transaction, block hash, and RPC capture methods. Verify that any replacement batch
+is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
 The retained Sepolia snapshot at block `12,005,100` predates the tracker upgrade. It keeps its original
 Bridgehub proof boundary and vault accounting assertions, so it remains a deployment-script/token
