@@ -180,17 +180,18 @@ Ethereum execution transaction, block hash, and RPC capture methods. Verify that
 is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
 The retained Sepolia snapshot at block `12,005,100` predates the tracker upgrade. It keeps its original
-Bridgehub proof boundary and vault accounting assertions, so it remains a deployment-script/token
-regression rather than evidence for v31 tracker behavior. Advance that pin and remove its explicit
-pre-v31 adapter when Sepolia has the matching protocol deployed.
+Bridgehub proof boundary and checks recipient balances, token supply, and finalization. The pre-v31 vault
+does not update its escrow counter for Era-native withdrawals, so these tests do not assert that counter.
+Advance the pin and remove the pre-v31 adapter when Sepolia has the matching protocol deployed.
 
 The separate historical `BridgedZkMigrationUpgradeMainnetLocalUpgrade` case retains the pre-v31
 Bridgehub interface and forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
 [`EraZkWithdrawalProofFixture.sol`](../../test/fixtures/EraZkWithdrawalProofFixture.sol). It verifies the
 original proof through the deployed Bridgehub, rejects a corrupted proof without consuming the withdrawal,
-then finalizes once into governance tokens and rejects replay. No proof calls, batch roots, or withdrawal
-flags are mocked or overwritten in this case. Its provenance is recorded in the fixture; the original
-Ethereum claim occurred at block `26,255,177`, so the later Mainnet pin cannot replay this withdrawal.
+then checks that the recipient's governance balance and total governance supply each increase by the
+withdrawal amount exactly once while legacy balances and supply stay unchanged. No proof calls, batch roots,
+or withdrawal flags are mocked or overwritten. The fixture records the provenance. The original Ethereum
+claim occurred at block `26,255,177`, so the later Mainnet pin cannot replay this withdrawal.
 This case directly deploys the migration implementation and grants its proxy the minter role before
 upgrading the real beacon. It reuses an already-proven batch and the governance-token fixture below;
 the suite does not generate a new rollup proof.

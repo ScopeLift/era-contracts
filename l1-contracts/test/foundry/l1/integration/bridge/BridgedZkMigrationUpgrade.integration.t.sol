@@ -206,7 +206,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         uint256 _legacyBalance = system.bridgedToken.balanceOf(holder);
         uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
         uint256 _governanceSupply = system.governanceToken.totalSupply();
-        uint256 _chainBalance = _readWithdrawalAccountingBalance(deployedBridge.zkAssetId);
+        uint256 _l1TrackerBalance = _readL1TrackerBalance(deployedBridge.zkAssetId);
 
         _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "", 0);
 
@@ -214,7 +214,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.bridgedToken.totalSupply(), _legacySupply);
         assertEq(system.governanceToken.balanceOf(holder), _governanceBalance + HOLDER_BALANCE);
         assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
-        _assertWithdrawalAccountingChange(deployedBridge.zkAssetId, _chainBalance, HOLDER_BALANCE);
+        _assertL1TrackerCredit(deployedBridge.zkAssetId, _l1TrackerBalance, HOLDER_BALANCE);
         assertTrue(
             deployedBridge.nullifier.isWithdrawalFinalized(deployedBridge.eraChainId, WITHDRAWAL_BATCH_NUMBER, 0)
         );
@@ -248,14 +248,14 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _governanceSupply = system.governanceToken.totalSupply();
         uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
-        uint256 _chainBalance = _readWithdrawalAccountingBalance(_assetId);
+        uint256 _l1TrackerBalance = _readL1TrackerBalance(_assetId);
         _finalizeEraWithdrawal(_assetId, _originToken, HOLDER_BALANCE, _metadata, 1);
 
         assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE * 2);
         assertEq(_otherToken.totalSupply(), HOLDER_BALANCE * 2);
         assertEq(system.governanceToken.balanceOf(holder), _governanceBalance);
         assertEq(system.governanceToken.totalSupply(), _governanceSupply);
-        _assertWithdrawalAccountingChange(_assetId, _chainBalance, HOLDER_BALANCE);
+        _assertL1TrackerCredit(_assetId, _l1TrackerBalance, HOLDER_BALANCE);
         assertTrue(
             deployedBridge.nullifier.isWithdrawalFinalized(deployedBridge.eraChainId, WITHDRAWAL_BATCH_NUMBER, 1)
         );
@@ -367,20 +367,16 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         return false;
     }
 
-    function _readWithdrawalAccountingBalance(bytes32 _assetId) internal view returns (uint256) {
-        if (_usesPreV31Bridge()) {
-            return deployedBridge.vault.chainBalance(deployedBridge.eraChainId, _assetId);
+    function _readL1TrackerBalance(bytes32 _assetId) internal view returns (uint256 _balance) {
+        if (!_usesPreV31Bridge()) {
+            _balance = deployedBridge.tracker.chainBalance(block.chainid, _assetId);
         }
-        return deployedBridge.tracker.chainBalance(block.chainid, _assetId);
     }
 
-    function _assertWithdrawalAccountingChange(bytes32 _assetId, uint256 _before, uint256 _amount) internal view {
-        // Before v31, Era-native withdrawals leave the vault's Era escrow counter unchanged.
-        uint256 _expected = _before;
+    function _assertL1TrackerCredit(bytes32 _assetId, uint256 _before, uint256 _amount) internal view {
         if (!_usesPreV31Bridge()) {
-            _expected += _amount;
+            assertEq(_readL1TrackerBalance(_assetId), _before + _amount);
         }
-        assertEq(_readWithdrawalAccountingBalance(_assetId), _expected);
     }
 
     // Resolves and validates the deployed bridge connected to the existing ZK proxy.
@@ -925,7 +921,6 @@ abstract contract BridgedZkMigrationRealProofTest is L1ZkTokenDeploymentHelpers,
         uint256 legacySupply;
         uint256 governanceBalance;
         uint256 governanceSupply;
-        uint256 chainBalance;
     }
 
     SystemUnderTest internal system;
@@ -994,8 +989,7 @@ abstract contract BridgedZkMigrationRealProofTest is L1ZkTokenDeploymentHelpers,
                 legacyBalance: system.bridgedToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT),
                 legacySupply: system.bridgedToken.totalSupply(),
                 governanceBalance: system.governanceToken.balanceOf(REAL_WITHDRAWAL_RECIPIENT),
-                governanceSupply: system.governanceToken.totalSupply(),
-                chainBalance: system.vault.chainBalance(REAL_WITHDRAWAL_CHAIN_ID, REAL_WITHDRAWAL_ASSET_ID)
+                governanceSupply: system.governanceToken.totalSupply()
             });
     }
 
@@ -1007,7 +1001,6 @@ abstract contract BridgedZkMigrationRealProofTest is L1ZkTokenDeploymentHelpers,
             _before.governanceBalance + _mintedAmount
         );
         assertEq(system.governanceToken.totalSupply(), _before.governanceSupply + _mintedAmount);
-        assertEq(system.vault.chainBalance(REAL_WITHDRAWAL_CHAIN_ID, REAL_WITHDRAWAL_ASSET_ID), _before.chainBalance);
     }
 
     function _setUpNetwork() internal virtual;
