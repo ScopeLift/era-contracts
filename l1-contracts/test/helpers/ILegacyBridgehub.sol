@@ -3,7 +3,7 @@ pragma solidity 0.8.28;
 
 import {L2Message} from "contracts/common/Messaging.sol";
 
-// Historical interface for the pre-v31 Sepolia and real-withdrawal proof fixtures.
+// Historical interface for the simulated inclusion query on the public Sepolia fork.
 // Current v31 integration tests use IMessageVerification on the deployed MessageRoot.
 interface ILegacyBridgehub {
     function proveL2MessageInclusion(

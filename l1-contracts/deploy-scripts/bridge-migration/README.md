@@ -25,9 +25,7 @@ and fork blocks are constants in [`contracts/common/Config.sol`](../../contracts
 The beacon and implementation addresses are recorded in
 [`gateway-upgrade-ecosystem.toml` for Mainnet](../../upgrade-envs/v0.26.0-gateway/outputs/mainnet/gateway-upgrade-ecosystem.toml)
 and [Sepolia](../../upgrade-envs/v0.26.0-gateway/outputs/testnet/gateway-upgrade-ecosystem.toml).
-The proxy beacon slots and dependency state were checked at Mainnet block **26,280,000** and Sepolia
-block **12,005,100**, the blocks used by the integration suite. The
-[official network address list](https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses)
+The [official network address list](https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses)
 also identifies the native token vaults.
 
 Supply the exported environment variables for the step you are running. `.env.example` documents
@@ -146,7 +144,7 @@ network, the job uses the corresponding repository secret (`L1_RPC_URL_MAINNET` 
 The equivalent direct invocation is
 `forge test --match-path '**/BridgedZkMigrationUpgrade.integration.t.sol' -vv`.
 
-The suite forks each named network at its pinned block, executes the real deployment and calldata generation
+The suite forks each network at a pinned block, executes the real deployment and calldata generation
 concretes, and applies their calldata as the authorized token administrator and beacon owner. This
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
@@ -159,8 +157,7 @@ Legacy holder funding goes through the real withdrawal path before upgrading, pr
 accounting. A regression then migrates the holder and checks that the next withdrawal increases the L1
 tracker balance while reducing the Era balance, without recreating legacy supply. A non-ZK proxy is
 registered through the real vault and uses the same upgraded beacon. These checks verify Ethereum payout
-wiring; the local suite verifies receipt of return transfers on Era. Both network pins require archive
-state access from the supplied RPCs.
+wiring; the local suite verifies receipt of return transfers on Era. Both pins require archive state.
 
 The Mainnet script suite also runs a separate **real-proof migration regression** using
 [`EraZkWithdrawalV31ProofFixture.sol`](../../test/fixtures/EraZkWithdrawalV31ProofFixture.sol).
@@ -179,22 +176,10 @@ Keep this fixture's fork block, message, proof, and root together. Its comments 
 Ethereum execution transaction, block hash, and RPC capture methods. Verify that any replacement batch
 is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
-The retained Sepolia snapshot at block `12,005,100` predates the tracker upgrade. It keeps its original
-Bridgehub proof boundary and checks recipient balances, token supply, and finalization. The pre-v31 vault
-does not update its escrow counter for Era-native withdrawals, so these tests do not assert that counter.
-Advance the pin and remove the pre-v31 adapter when Sepolia has the matching protocol deployed.
-
-The separate historical `BridgedZkMigrationUpgradeMainnetLocalUpgrade` case retains the pre-v31
-Bridgehub interface and forks block `26,254,874` and replays a real 600,000 ZK withdrawal using
-[`EraZkWithdrawalProofFixture.sol`](../../test/fixtures/EraZkWithdrawalProofFixture.sol). It verifies the
-original proof through the deployed Bridgehub, rejects a corrupted proof without consuming the withdrawal,
-then checks that the recipient's governance balance and total governance supply each increase by the
-withdrawal amount exactly once while legacy balances and supply stay unchanged. No proof calls, batch roots,
-or withdrawal flags are mocked or overwritten. The fixture records the provenance. The original Ethereum
-claim occurred at block `26,255,177`, so the later Mainnet pin cannot replay this withdrawal.
-This case directly deploys the migration implementation and grants its proxy the minter role before
-upgrading the real beacon. It reuses an already-proven batch and the governance-token fixture below;
-the suite does not generate a new rollup proof.
+The Sepolia suite forks Ethereum block `12,005,100` and uses the deployment configuration for public Era
+Sepolia (chain `300`), not Matter Labs' separate Era testnet (chain `301`). The public deployment predates
+v31, so the synthetic withdrawals mock the Bridgehub inclusion query but execute the deployed bridge and
+check recipient balances, token supply, and finalization. Real-proof and v31 tracker coverage is Mainnet-only.
 
 **Temporary L1 token dependency:** the unit and fork tests share the deployment helper in
 `test/fixtures/L1ZkTokenFixture.sol`. It creates an implementation with the checked-in token runtime
@@ -202,17 +187,12 @@ and atomically initializes a transparent proxy. Once the actual `L1ZkToken` depl
 replace the fixture helper with the real token deployment script or deployed proxy address. An
 already-deployed token also requires updates to the fork setup.
 
-- Advance the synthetic Mainnet/Sepolia fork pins past its deployment and recheck the beacon configuration.
+- Advance the relevant fork pin past deployment and recheck the beacon configuration. If a new Mainnet pin
+  is after the real withdrawal was claimed, update the fixture and pin together.
 - Update both the setup role check and the grant helper to use its real role administrator.
 - Capture initial supplies and balances, then assert migration deltas instead of assuming zero supply.
 - Ensure the missing-permission case starts without the bridged proxy's minter role, revoking it on the
   fork through its administrator if needed.
-
-Keep the historical-proof snapshot paired with its withdrawal fixture. Deploying the real governance
-token from source on that fork can retain block `26,254,874`. If an already-deployed governance token
-requires a later snapshot, replace the historical withdrawal message, proof, and fork pin together.
-Choose a block after the replacement withdrawal's batch executed and before that withdrawal was claimed;
-the current fixture was already claimed at block `26,255,177`.
 
 Preserve the migration and rollback properties when updating those assumptions. The production
 migration concretes already accept the real proxy through the network-specific L1 token input.
