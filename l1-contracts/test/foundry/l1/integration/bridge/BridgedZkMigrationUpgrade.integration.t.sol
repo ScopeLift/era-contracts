@@ -21,11 +21,11 @@ import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
 import {IAssetRouterShared} from "contracts/bridge/asset-router/IAssetRouterShared.sol";
 import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
 import {FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
+import {IBridgehubBase} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {IMessageVerification} from "contracts/common/interfaces/IMessageVerification.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
-import {ILegacyBridgehub} from "test/helpers/ILegacyBridgehub.sol";
 import {SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK} from "contracts/common/Config.sol";
 import {L2Message} from "contracts/common/Messaging.sol";
 import {InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
@@ -537,7 +537,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         bytes4 _proofSelector = IMessageVerification.proveL2MessageInclusionShared.selector;
         if (_usesPreV31Bridge()) {
             _proofVerifier = address(deployedBridge.bridgehub);
-            _proofSelector = ILegacyBridgehub.proveL2MessageInclusion.selector;
+            _proofSelector = IBridgehubBase.proveL2MessageInclusion.selector;
         }
         bytes memory _proofCall = abi.encodeWithSelector(
             _proofSelector,
