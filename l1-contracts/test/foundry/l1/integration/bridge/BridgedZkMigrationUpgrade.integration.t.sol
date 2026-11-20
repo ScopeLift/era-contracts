@@ -9,7 +9,8 @@ import {EraZkWithdrawalV31ProofFixture} from "test/fixtures/EraZkWithdrawalV31Pr
 import {EraZkWithdrawalSepoliaStageProofFixture as Stage} from "test/fixtures/EraZkWithdrawalSepoliaStageProofFixture.sol";
 import {
     DeploySepoliaStageBridgeMigration,
-    GenerateSepoliaStageBridgeMigrationCalldata
+    GenerateSepoliaStageBridgeMigrationCalldata,
+    SepoliaStageBridgeMigrationConfig
 } from "test/helpers/SepoliaStageBridgeMigrationScripts.sol";
 import {IGetters} from "contracts/state-transition/chain-interfaces/IGetters.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
@@ -119,6 +120,12 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         _setUpNetwork();
         system = _fetchOrDeploySystem();
         deployedBridge = _discoverDeployedBridge();
+        _validateRegisteredEraToken(
+            deployedBridge,
+            system.bridgedToken,
+            deployedBridge.zkAssetId,
+            system.bridgedToken.originToken()
+        );
         eraSender = makeAddr("Era withdrawal sender");
         holder = makeAddr("migration holder");
         spender = makeAddr("legacy allowance spender");
@@ -401,25 +408,14 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
             });
     }
 
-    // Only the public Era Sepolia deployment uses the pre-v31 bridge.
-    function _usesPreV31Bridge() internal pure virtual returns (bool) {
-        return false;
-    }
+    function _readL1TrackerBalance(bytes32 _assetId) internal view virtual returns (uint256);
 
-    function _readL1TrackerBalance(bytes32 _assetId) internal view returns (uint256 _balance) {
-        if (!_usesPreV31Bridge()) {
-            _balance = deployedBridge.tracker.chainBalance(block.chainid, _assetId);
-        }
-    }
+    function _assertL1TrackerCredit(bytes32 _assetId, uint256 _before, uint256 _amount) internal view virtual;
 
-    function _assertL1TrackerCredit(bytes32 _assetId, uint256 _before, uint256 _amount) internal view {
-        if (!_usesPreV31Bridge()) {
-            assertEq(_readL1TrackerBalance(_assetId), _before + _amount);
-        }
-    }
+    function _withdrawalProofVerifier() internal view virtual returns (address, bytes4);
 
     // Resolves and validates the deployed bridge connected to the existing ZK proxy.
-    function _discoverDeployedBridge() internal view returns (DeployedBridge memory _bridge) {
+    function _discoverDeployedBridge() internal view virtual returns (DeployedBridge memory _bridge) {
         _bridge.vault = L1NativeTokenVault(payable(system.bridgedToken.nativeTokenVault()));
         _validateForkDependency(address(_bridge.vault), "native token vault", system.networkPrefix);
         _bridge.router = L1AssetRouter(address(_bridge.vault.ASSET_ROUTER()));
@@ -427,15 +423,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         _validateForkDependency(address(_bridge.router), "asset router", system.networkPrefix);
         _validateForkDependency(address(_bridge.nullifier), "nullifier", system.networkPrefix);
         _bridge.bridgehub = _bridge.nullifier.BRIDGE_HUB();
-        if (!_usesPreV31Bridge()) {
-            _bridge.messageRoot = IMessageVerification(address(_bridge.nullifier.MESSAGE_ROOT()));
-            _bridge.tracker = L1AssetTracker(address(_bridge.vault.l1AssetTracker()));
-            _validateForkDependency(address(_bridge.messageRoot), "message root", system.networkPrefix);
-            _validateForkDependency(address(_bridge.tracker), "asset tracker", system.networkPrefix);
-            if (address(_bridge.tracker.NATIVE_TOKEN_VAULT()) != address(_bridge.vault)) {
-                revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("tracker wiring");
-            }
-        }
         _validateForkDependency(address(_bridge.bridgehub), "Bridgehub", system.networkPrefix);
         _bridge.eraChainId = _withdrawalChainId(_bridge.router);
         _bridge.zkAssetId = DataEncoding.encodeNTVAssetId(_bridge.eraChainId, system.bridgedToken.originToken());
@@ -461,7 +448,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         if (_bridge.vault.paused() || _bridge.router.paused() || _bridge.nullifier.paused()) {
             revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("bridge paused");
         }
-        _validateRegisteredEraToken(_bridge, system.bridgedToken, _bridge.zkAssetId, system.bridgedToken.originToken());
     }
 
     // Verifies that an Era-origin proxy is controlled and registered by the deployed vault.
@@ -470,14 +456,13 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         BridgedStandardErc20V2 _token,
         bytes32 _assetId,
         address _originToken
-    ) internal view {
+    ) internal view virtual {
         bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
         if (
             _bridge.vault.tokenAddress(_assetId) != address(_token) ||
             _bridge.vault.assetId(address(_token)) != _assetId ||
             _bridge.vault.originChainId(_assetId) != _bridge.eraChainId ||
             _bridge.router.assetHandlerAddress(_assetId) != address(_bridge.vault) ||
-            (!_usesPreV31Bridge() && !_bridge.tracker.isAssetRegistered(_assetId)) ||
             _token.assetId() != _assetId ||
             _token.nativeTokenVault() != address(_bridge.vault) ||
             _token.originToken() != _originToken ||
@@ -571,12 +556,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         ) {
             revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
         }
-        address _proofVerifier = address(deployedBridge.messageRoot);
-        bytes4 _proofSelector = IMessageVerification.proveL2MessageInclusionShared.selector;
-        if (_usesPreV31Bridge()) {
-            _proofVerifier = address(deployedBridge.bridgehub);
-            _proofSelector = IBridgehubBase.proveL2MessageInclusion.selector;
-        }
+        (address _proofVerifier, bytes4 _proofSelector) = _withdrawalProofVerifier();
         bytes memory _proofCall = abi.encodeWithSelector(
             _proofSelector,
             _params.chainId,
@@ -817,6 +797,41 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
         _assertMigrationWithdrawalState(_fixture, _before, _fixture.amount);
     }
 
+    function _discoverDeployedBridge() internal view override returns (DeployedBridge memory _bridge) {
+        _bridge = super._discoverDeployedBridge();
+        _bridge.messageRoot = IMessageVerification(address(_bridge.nullifier.MESSAGE_ROOT()));
+        _bridge.tracker = L1AssetTracker(address(_bridge.vault.l1AssetTracker()));
+        _validateForkDependency(address(_bridge.messageRoot), "message root", system.networkPrefix);
+        _validateForkDependency(address(_bridge.tracker), "asset tracker", system.networkPrefix);
+        if (address(_bridge.tracker.NATIVE_TOKEN_VAULT()) != address(_bridge.vault)) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("tracker wiring");
+        }
+    }
+
+    function _validateRegisteredEraToken(
+        DeployedBridge memory _bridge,
+        BridgedStandardErc20V2 _token,
+        bytes32 _assetId,
+        address _originToken
+    ) internal view override {
+        super._validateRegisteredEraToken(_bridge, _token, _assetId, _originToken);
+        if (!_bridge.tracker.isAssetRegistered(_assetId)) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("tracker registration");
+        }
+    }
+
+    function _readL1TrackerBalance(bytes32 _assetId) internal view override returns (uint256) {
+        return deployedBridge.tracker.chainBalance(block.chainid, _assetId);
+    }
+
+    function _assertL1TrackerCredit(bytes32 _assetId, uint256 _before, uint256 _amount) internal view override {
+        assertEq(_readL1TrackerBalance(_assetId), _before + _amount);
+    }
+
+    function _withdrawalProofVerifier() internal view override returns (address, bytes4) {
+        return (address(deployedBridge.messageRoot), IMessageVerification.proveL2MessageInclusionShared.selector);
+    }
+
     function _getRealWithdrawalFixture() internal view virtual returns (RealWithdrawal memory);
 
     function _readMigrationWithdrawalState(
@@ -1003,10 +1018,16 @@ contract BridgedZkMigrationUpgradeMainnetScript is
 }
 
 contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest, BridgeMigrationSepoliaConfig {
-    // Keep this historical deployment-script regression until Sepolia adopts the v31 tracker.
-    function _usesPreV31Bridge() internal pure override returns (bool) {
-        return true;
+    // The public Sepolia bridge predates the tracker and verifies withdrawals through Bridgehub.
+    function _withdrawalProofVerifier() internal view override returns (address, bytes4) {
+        return (address(deployedBridge.bridgehub), IBridgehubBase.proveL2MessageInclusion.selector);
     }
+
+    function _readL1TrackerBalance(bytes32) internal pure override returns (uint256) {
+        return 0;
+    }
+
+    function _assertL1TrackerCredit(bytes32, uint256, uint256) internal pure override {}
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK);
@@ -1024,7 +1045,10 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
     }
 }
 
-contract BridgedZkMigrationUpgradeSepoliaStageScript is BridgedZkMigrationUpgradeV31Test {
+contract BridgedZkMigrationUpgradeSepoliaStageScript is
+    BridgedZkMigrationUpgradeV31Test,
+    SepoliaStageBridgeMigrationConfig
+{
     function _getRealWithdrawalFixture() internal view override returns (RealWithdrawal memory) {
         FinalizeL1DepositParams memory _withdrawal = Stage._getWithdrawal();
         L1MessageRoot _root = L1MessageRoot(address(deployedBridge.messageRoot));
@@ -1058,9 +1082,7 @@ contract BridgedZkMigrationUpgradeSepoliaStageScript is BridgedZkMigrationUpgrad
             _deployAndGenerateUpgradeCalldata(
                 new DeploySepoliaStageBridgeMigration(),
                 new GenerateSepoliaStageBridgeMigrationCalldata(),
-                Stage.BRIDGED_ZK_TOKEN,
-                Stage.SHARED_BEACON,
-                Stage.NETWORK_PREFIX
+                _getNetworkConfig()
             );
     }
 }
