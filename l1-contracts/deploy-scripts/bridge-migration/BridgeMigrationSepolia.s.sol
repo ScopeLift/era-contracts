@@ -2,9 +2,10 @@
 pragma solidity 0.8.28;
 
 import {BridgeMigrationNetworkConfig} from "./BridgeMigrationNetworkConfig.sol";
+import {DeployBridgedZkMigration} from "./DeployBridgedZkMigration.s.sol";
 import {SEPOLIA_CHAIN_ID} from "contracts/common/Config.sol";
 
-abstract contract BridgeMigrationSepolia is BridgeMigrationNetworkConfig {
+abstract contract BridgeMigrationSepoliaConfig is BridgeMigrationNetworkConfig {
     uint256 internal constant CHAIN_ID = SEPOLIA_CHAIN_ID;
     string internal constant NETWORK_PREFIX = "SEPOLIA";
     address internal constant BRIDGED_ZK_TOKEN = 0x2569600E58850a0AaD61F7Dd2569516C3d909521;
@@ -22,3 +23,5 @@ abstract contract BridgeMigrationSepolia is BridgeMigrationNetworkConfig {
             });
     }
 }
+
+contract BridgeMigrationSepolia is DeployBridgedZkMigration, BridgeMigrationSepoliaConfig {}

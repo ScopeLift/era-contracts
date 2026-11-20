@@ -2,9 +2,10 @@
 pragma solidity 0.8.28;
 
 import {BridgeMigrationNetworkConfig} from "./BridgeMigrationNetworkConfig.sol";
+import {DeployBridgedZkMigration} from "./DeployBridgedZkMigration.s.sol";
 import {MAINNET_CHAIN_ID} from "contracts/common/Config.sol";
 
-abstract contract BridgeMigrationMainnet is BridgeMigrationNetworkConfig {
+abstract contract BridgeMigrationMainnetConfig is BridgeMigrationNetworkConfig {
     uint256 internal constant CHAIN_ID = MAINNET_CHAIN_ID;
     string internal constant NETWORK_PREFIX = "MAINNET";
     address internal constant BRIDGED_ZK_TOKEN = 0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5;
@@ -22,3 +23,5 @@ abstract contract BridgeMigrationMainnet is BridgeMigrationNetworkConfig {
             });
     }
 }
+
+contract BridgeMigrationMainnet is DeployBridgedZkMigration, BridgeMigrationMainnetConfig {}

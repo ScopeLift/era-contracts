@@ -2,9 +2,9 @@
 pragma solidity 0.8.28;
 
 import {GenerateBridgedZkMigrationUpgradeCalldata} from "./GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
-import {BridgeMigrationMainnet} from "./BridgeMigrationMainnet.sol";
+import {BridgeMigrationMainnetConfig} from "./BridgeMigrationMainnet.s.sol";
 
 contract GenerateBridgedZkMigrationUpgradeCalldataMainnet is
     GenerateBridgedZkMigrationUpgradeCalldata,
-    BridgeMigrationMainnet
+    BridgeMigrationMainnetConfig
 {}

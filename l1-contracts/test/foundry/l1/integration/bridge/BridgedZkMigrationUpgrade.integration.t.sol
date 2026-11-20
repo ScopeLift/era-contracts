@@ -11,11 +11,15 @@ import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.so
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationScript} from "deploy-scripts/bridge-migration/BridgeMigrationScript.sol";
-import {BridgeMigrationMainnet} from "deploy-scripts/bridge-migration/BridgeMigrationMainnet.sol";
-import {BridgeMigrationSepolia} from "deploy-scripts/bridge-migration/BridgeMigrationSepolia.sol";
+import {
+    BridgeMigrationMainnet,
+    BridgeMigrationMainnetConfig
+} from "deploy-scripts/bridge-migration/BridgeMigrationMainnet.s.sol";
+import {
+    BridgeMigrationSepolia,
+    BridgeMigrationSepoliaConfig
+} from "deploy-scripts/bridge-migration/BridgeMigrationSepolia.s.sol";
 import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
-import {DeployBridgedZkMigrationMainnet} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationMainnet.s.sol";
-import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/DeployBridgedZkMigrationSepolia.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldata} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataMainnet} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataSepolia} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol";
@@ -425,7 +429,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 }
 
-contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest, BridgeMigrationMainnet {
+contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest, BridgeMigrationMainnetConfig {
     uint256 internal constant FORK_BLOCK = 26_280_000;
 
     function _setUpNetwork() internal override {
@@ -436,7 +440,7 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
         return
             _deployAndGenerateUpgradeCalldata(
-                new DeployBridgedZkMigrationMainnet(),
+                new BridgeMigrationMainnet(),
                 new GenerateBridgedZkMigrationUpgradeCalldataMainnet(),
                 BRIDGED_ZK_TOKEN,
                 SHARED_BEACON,
@@ -445,7 +449,7 @@ contract BridgedZkMigrationUpgradeMainnetScript is BridgedZkMigrationUpgradeTest
     }
 }
 
-contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest, BridgeMigrationSepolia {
+contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest, BridgeMigrationSepoliaConfig {
     uint256 internal constant FORK_BLOCK = 12_005_100;
 
     function _setUpNetwork() internal override {
@@ -456,7 +460,7 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationUpgradeTest
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
         return
             _deployAndGenerateUpgradeCalldata(
-                new DeployBridgedZkMigrationSepolia(),
+                new BridgeMigrationSepolia(),
                 new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
                 BRIDGED_ZK_TOKEN,
                 SHARED_BEACON,
