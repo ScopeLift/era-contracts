@@ -40,10 +40,10 @@ values. Scripts never read a signing key. RPC URLs are only needed for read-only
   produced by the corresponding deployment, when generating upgrade calldata.
 
 The shared network configs reject a wrong chain before reading any network-specific environment input.
-The scripts also check deployed dependencies, proxy beacon slot, expected old implementation,
-matching token decimals, and the new implementation's immutable configuration. An unexpected old
-implementation aborts the run; review that change before updating both network configurations.
-Calldata generation also compares the supplied implementation's entire runtime bytecode with this
+The scripts also check deployed dependencies, proxy beacon slot, expected old implementation, and
+matching token decimals. An unexpected old implementation aborts the run. Review that change before
+updating the network configuration.
+Calldata generation compares the supplied implementation's entire runtime bytecode with this
 checkout's compiled migration, including its immutable token addresses. A forwarding proxy or another
 build is rejected even if it exposes the expected getters. Generate calldata with the same checkout and
 compiler settings used for deployment. Its reference implementation exists only in the simulation

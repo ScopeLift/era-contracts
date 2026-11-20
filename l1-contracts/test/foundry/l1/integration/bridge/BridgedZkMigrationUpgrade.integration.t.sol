@@ -266,19 +266,12 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
             address(_otherToken),
             system.governanceToken
         );
-        _expectCalldataGenerationToRevert(
-            address(_wrongImplementation),
-            "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
-        );
+        _expectCalldataGenerationToRejectMismatchedImplementation(address(_wrongImplementation));
 
         // A proxy forwards both expected getters but cannot safely be a beacon implementation:
         // delegatecall would read its implementation slot from each bridged token's storage.
         ERC1967Proxy _forwardingProxy = new ERC1967Proxy(address(system.implementation), "");
-        _expectCalldataGenerationToRevert(
-            address(_forwardingProxy),
-            "GenerateBridgedZkMigrationUpgradeCalldata: implementation bytecode does not match this build; "
-            "use the direct implementation deployed with this checkout and compiler settings"
-        );
+        _expectCalldataGenerationToRejectMismatchedImplementation(address(_forwardingProxy));
 
         assertEq(system.beacon.implementation(), system.previousImplementation);
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
@@ -406,8 +399,13 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
     }
 
-    function _expectCalldataGenerationToRevert(address _implementation, string memory _reason) internal {
-        vm.expectRevert(bytes(_reason));
+    function _expectCalldataGenerationToRejectMismatchedImplementation(address _implementation) internal {
+        vm.expectRevert(
+            bytes(
+                "GenerateBridgedZkMigrationUpgradeCalldata: implementation bytecode does not match this build; "
+                "use the direct implementation deployed with this checkout and compiler settings"
+            )
+        );
         system.upgrade.run(BridgedStandardErc20V2(_implementation));
     }
 

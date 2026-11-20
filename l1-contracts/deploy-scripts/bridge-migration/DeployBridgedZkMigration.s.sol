@@ -17,7 +17,6 @@ abstract contract DeployBridgedZkMigration is BridgeMigrationScript {
         // Broadcasting is deliberately absent while deployment is locked.
         implementation = new BridgedStandardErc20V2(address(_params.bridgedZkToken), _params.l1ZkToken);
 
-        _validateImplementation(_params, implementation);
         _log(string.concat("Migration implementation: ", vm.toString(address(implementation))));
         _log("No proxy initializer is required. Generate the minter grant and beacon upgrade calldata separately.");
     }

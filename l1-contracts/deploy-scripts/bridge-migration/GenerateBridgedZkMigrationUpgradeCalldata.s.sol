@@ -44,7 +44,6 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
         BridgedStandardErc20V2 _implementation,
         DeploymentValidation memory _validation
     ) internal {
-        _validateImplementation(_params, _implementation);
         _validateImplementationBytecode(_params, _implementation);
         _logDeploymentParams(_params, _validation.beaconOwner);
         implementationCodeHash = address(_implementation).codehash;
@@ -79,6 +78,11 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
         DeploymentParams memory _params,
         BridgedStandardErc20V2 _implementation
     ) internal {
+        if (address(_implementation).code.length == 0) {
+            revert(
+                "BridgeMigrationScript: migration implementation has no code; deploy it before generating upgrade calldata"
+            );
+        }
         // Simulation-only reference: never broadcast this deployment or include it in governance calldata.
         // Comparing runtime code also rejects proxies that forward the correct immutable getters.
         BridgedStandardErc20V2 _reference = new BridgedStandardErc20V2(

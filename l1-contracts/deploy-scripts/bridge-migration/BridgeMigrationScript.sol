@@ -7,7 +7,6 @@ import {console2} from "forge-std/console2.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
-import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {BridgeMigrationNetworkConfig} from "./BridgeMigrationNetworkConfig.sol";
 
@@ -118,25 +117,6 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
             !_params.l1ZkToken.hasRole(_validation.minterAdminRole, _params.minterRoleAdmin)
         ) {
             revert BridgeMigrationScript__InvalidMinterRoleAdmin(_params.minterRoleAdmin, _validation.minterAdminRole);
-        }
-    }
-
-    function _validateImplementation(
-        DeploymentParams memory _params,
-        BridgedStandardErc20V2 _implementation
-    ) internal view {
-        if (address(_implementation).code.length == 0) {
-            revert(
-                "BridgeMigrationScript: migration implementation has no code; deploy it before generating upgrade calldata"
-            );
-        }
-        if (
-            _implementation.BRIDGED_ZK_TOKEN() != address(_params.bridgedZkToken) ||
-            address(_implementation.L1_ZK_TOKEN()) != address(_params.l1ZkToken)
-        ) {
-            revert(
-                "BridgeMigrationScript: implementation immutables do not match this deployment; use the correct address"
-            );
         }
     }
 }
