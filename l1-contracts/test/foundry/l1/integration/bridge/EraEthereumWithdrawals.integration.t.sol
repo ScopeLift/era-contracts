@@ -28,7 +28,11 @@ import {L2AssetTracker} from "contracts/bridge/asset-tracker/L2AssetTracker.sol"
 import {MAX_TOKEN_BALANCE} from "contracts/bridge/asset-tracker/IAssetTrackerBase.sol";
 import {MessageHashing} from "contracts/common/libraries/MessageHashing.sol";
 import {BridgehubL2TransactionRequest, L2Message} from "contracts/common/Messaging.sol";
-import {ETH_TOKEN_ADDRESS, REQUIRED_L2_GAS_PRICE_PER_PUBDATA} from "contracts/common/Config.sol";
+import {
+    ETH_TOKEN_ADDRESS,
+    MAINNET_CHAIN_ID as L1_CHAIN_ID,
+    REQUIRED_L2_GAS_PRICE_PER_PUBDATA
+} from "contracts/common/Config.sol";
 import {WithdrawalAlreadyFinalized, InvalidProof} from "contracts/common/L1ContractErrors.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {
@@ -46,6 +50,17 @@ import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 import {RecordingEraMessenger} from "test/helpers/RecordingEraMessenger.sol";
 import {RecordingEraChain} from "test/helpers/RecordingEraChain.sol";
+import {
+    ERA_MAINNET_CHAIN_ID as ERA_CHAIN_ID,
+    WITHDRAWAL_TEST_MAX_ZK_CHAINS,
+    WITHDRAWAL_TEST_POST_DIAMOND_UPGRADE_FIRST_BATCH,
+    WITHDRAWAL_TEST_POST_LEGACY_BRIDGE_UPGRADE_FIRST_BATCH,
+    WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_BATCH,
+    WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_TX_NUMBER,
+    WITHDRAWAL_TEST_TOKEN_PROXY_HASH_PLACEHOLDER,
+    WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
+    WITHDRAWAL_TEST_MAX_ZK_AMOUNT
+} from "test/foundry/TestConstants.sol";
 import {SystemContractsArgs} from "../l2-tests-abstract/Utils.sol";
 import {L2UtilsBase} from "../l2-tests-in-l1-context/L2UtilsBase.sol";
 
@@ -82,8 +97,6 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         bytes32 otherAssetId;
     }
 
-    uint256 internal constant L1_CHAIN_ID = 1;
-    uint256 internal constant ERA_CHAIN_ID = 324;
     uint256 internal constant LEGACY_ZK_AMOUNT = 100 ether;
     uint256 internal constant LEGACY_OTHER_AMOUNT = 100e6;
     uint256 internal constant ZK_AMOUNT = 25 ether;
@@ -126,7 +139,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     }
 
     function testFuzz_EraZkWithdrawalsMintGovernanceTokensOnEthereum(uint256 _amount) public {
-        _amount = _bound(_amount, 1, 1_000_000 ether);
+        _amount = _bound(_amount, 1, WITHDRAWAL_TEST_MAX_ZK_AMOUNT);
         _finalizeWithdrawal(_initiateEraWithdrawal(system.eraZk, ethereumRecipient, _amount));
 
         assertEq(system.eraZk.balanceOf(eraHolder), 0);
@@ -146,7 +159,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         uint256 _withdrawalAmount
     ) public {
         _migrationAmount = _bound(_migrationAmount, 1, LEGACY_ZK_AMOUNT - 1);
-        _withdrawalAmount = _bound(_withdrawalAmount, 1, 1_000_000 ether);
+        _withdrawalAmount = _bound(_withdrawalAmount, 1, WITHDRAWAL_TEST_MAX_ZK_AMOUNT);
 
         _assertSettledZkAccounting(LEGACY_ZK_AMOUNT, 0, LEGACY_ZK_AMOUNT, 0);
         vm.prank(legacyHolder);
@@ -178,7 +191,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     }
 
     function testFuzz_EraWithdrawalsSucceedAfterAllLegacyZkIsMigrated(uint256 _amount) public {
-        _amount = _bound(_amount, 1, 1_000_000 ether);
+        _amount = _bound(_amount, 1, WITHDRAWAL_TEST_MAX_ZK_AMOUNT);
         vm.prank(legacyHolder);
         system.bridgedZk.migrateBalance(LEGACY_ZK_AMOUNT);
         _assertSettledZkAccounting(0, LEGACY_ZK_AMOUNT, LEGACY_ZK_AMOUNT, 0);
@@ -422,7 +435,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
                 chainId: ERA_CHAIN_ID,
                 mintValue: RETURN_FEE,
                 l2Value: 0,
-                l2GasLimit: 1_000_000,
+                l2GasLimit: WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
                 l2GasPerPubdataByteLimit: REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
                 refundRecipient: address(0),
                 secondBridgeAddress: address(system.l1Router),
@@ -549,7 +562,7 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         address _proxyAdmin = makeAddr("Withdrawal bridge proxy admin");
         address _weth = makeAddr("Withdrawal bridge WETH");
         bytes32 _baseTokenAssetId = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
-        L1Bridgehub _bridgehubImplementation = new L1Bridgehub(address(this), 10);
+        L1Bridgehub _bridgehubImplementation = new L1Bridgehub(address(this), WITHDRAWAL_TEST_MAX_ZK_CHAINS);
         _system.bridgehub = L1Bridgehub(
             address(
                 new TransparentUpgradeableProxy(
@@ -594,7 +607,16 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
                     new TransparentUpgradeableProxy(
                         address(_nullifierImplementation),
                         _proxyAdmin,
-                        abi.encodeCall(_nullifierImplementation.initialize, (address(this), 1, 1, 1, 0))
+                        abi.encodeCall(
+                            _nullifierImplementation.initialize,
+                            (
+                                address(this),
+                                WITHDRAWAL_TEST_POST_DIAMOND_UPGRADE_FIRST_BATCH,
+                                WITHDRAWAL_TEST_POST_LEGACY_BRIDGE_UPGRADE_FIRST_BATCH,
+                                WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_BATCH,
+                                WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_TX_NUMBER
+                            )
+                        )
                     )
                 )
             )
@@ -678,7 +700,7 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         _args.eraChainId = ERA_CHAIN_ID;
         _args.l1AssetRouter = address(_system.l1Router);
         _args.l2TokenBeacon = address(_eraBeacon);
-        _args.l2TokenProxyBytecodeHash = bytes32(uint256(1));
+        _args.l2TokenProxyBytecodeHash = WITHDRAWAL_TEST_TOKEN_PROXY_HASH_PLACEHOLDER;
         _args.aliasedOwner = _aliasedOwner;
 
         vm.etch(L2_CHAIN_ASSET_HANDLER_ADDR, address(new DummyChainAssetHandler()).code);
