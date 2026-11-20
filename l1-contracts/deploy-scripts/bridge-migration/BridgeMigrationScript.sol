@@ -16,7 +16,6 @@ abstract contract BridgeMigrationScript is Script {
     error BridgeMigrationScript__WrongNetwork(uint256 expectedChainId, uint256 actualChainId);
 
     struct DeploymentParams {
-        uint256 chainId;
         BridgedStandardERC20 bridgedZkToken;
         UpgradeableBeacon beacon;
         address expectedImplementation;
@@ -59,7 +58,7 @@ abstract contract BridgeMigrationScript is Script {
     }
 
     function _logDeploymentParams(DeploymentParams memory _params, address _beaconOwner) internal view {
-        _log(string.concat("Chain ID: ", vm.toString(_params.chainId)));
+        _log(string.concat("Chain ID: ", vm.toString(block.chainid)));
         _log(string.concat("Bridged ZK proxy: ", vm.toString(address(_params.bridgedZkToken))));
         _log(string.concat("L1 ZK token: ", vm.toString(address(_params.l1ZkToken))));
         _log(string.concat("Shared beacon: ", vm.toString(address(_params.beacon))));
@@ -70,9 +69,6 @@ abstract contract BridgeMigrationScript is Script {
     function _validateDeploymentParams(
         DeploymentParams memory _params
     ) internal view returns (DeploymentValidation memory _validation) {
-        if (block.chainid != _params.chainId) {
-            revert BridgeMigrationScript__WrongNetwork(_params.chainId, block.chainid);
-        }
         if (address(_params.bridgedZkToken).code.length == 0 || address(_params.beacon).code.length == 0) {
             revert("BridgeMigrationScript: bridged token or beacon has no code; check the network configuration");
         }

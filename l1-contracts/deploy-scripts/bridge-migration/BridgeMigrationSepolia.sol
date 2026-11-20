@@ -21,7 +21,6 @@ abstract contract BridgeMigrationSepolia is Script {
         }
         return
             BridgeMigrationScript.DeploymentParams({
-                chainId: CHAIN_ID,
                 bridgedZkToken: BridgedStandardERC20(BRIDGED_ZK_TOKEN),
                 beacon: UpgradeableBeacon(SHARED_BEACON),
                 expectedImplementation: EXPECTED_IMPLEMENTATION,
