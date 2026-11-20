@@ -30,7 +30,11 @@ import {
     L2_NATIVE_TOKEN_VAULT_ADDR,
     L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR
 } from "contracts/common/l2-helpers/L2ContractInterfaces.sol";
-import {L2_INTEROP_ACCOUNT_ADDR, L2_STANDARD_TRIGGER_ACCOUNT_ADDR} from "../l2-tests-abstract/Utils.sol";
+import {
+    L2_INTEROP_ACCOUNT_ADDR,
+    L2_STANDARD_TRIGGER_ACCOUNT_ADDR,
+    SystemContractsArgs
+} from "../l2-tests-abstract/Utils.sol";
 
 import {L2MessageRoot} from "contracts/core/message-root/L2MessageRoot.sol";
 import {L2AssetRouter} from "contracts/bridge/asset-router/L2AssetRouter.sol";
@@ -55,7 +59,6 @@ import {DummyBaseTokenSystemContract} from "../../../../../contracts/dev-contrac
 import {DummyL2BaseTokenHolder} from "../../../../../contracts/dev-contracts/test/DummyL2BaseTokenHolder.sol";
 import {DummyL2InteropAccount} from "../../../../../contracts/dev-contracts/test/DummyL2InteropAccount.sol";
 
-import {SystemContractsArgs} from "../l2-tests-abstract/_SharedL2ContractDeployer.sol";
 import {TokenBridgingData, TokenMetadata} from "contracts/common/Messaging.sol";
 import {L2_COMPLEX_UPGRADER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {TestnetERC20Token} from "contracts/dev-contracts/TestnetERC20Token.sol";
@@ -136,10 +139,7 @@ library L2UtilsBase {
             vm.prank(L2_COMPLEX_UPGRADER_ADDR);
             InteropHandler(L2_INTEROP_HANDLER_ADDR).initL2(_args.l1ChainId);
 
-            address l2AssetTrackerAddress = address(new L2AssetTracker());
-            vm.etch(L2_ASSET_TRACKER_ADDR, l2AssetTrackerAddress.code);
-            vm.prank(L2_COMPLEX_UPGRADER_ADDR);
-            L2AssetTracker(L2_ASSET_TRACKER_ADDR).initL2(_args.l1ChainId, bytes32(0), false);
+            deployAssetTracker(_args.l1ChainId, bytes32(0));
 
             address gwAssetTrackerAddress = address(new GWAssetTrackerDev());
             vm.etch(GW_ASSET_TRACKER_ADDR, gwAssetTrackerAddress.code);
@@ -168,19 +168,7 @@ library L2UtilsBase {
 
         // DummyL2L1Messenger dummyL2L1Messenger = new DummyL2L1Messenger();
         // vm.etch(L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR, address(dummyL2L1Messenger).code);
-        {
-            address assetRouter = address(new L2AssetRouter());
-            vm.etch(L2_ASSET_ROUTER_ADDR, assetRouter.code);
-            vm.prank(L2_COMPLEX_UPGRADER_ADDR);
-            L2AssetRouter(L2_ASSET_ROUTER_ADDR).initL2(
-                _args.l1ChainId,
-                _args.eraChainId,
-                IL1AssetRouter(_args.l1AssetRouter),
-                IL2SharedBridgeLegacy(_args.legacySharedBridge),
-                baseTokenAssetId,
-                _args.aliasedOwner
-            );
-        }
+        deployAssetRouter(_args, baseTokenAssetId);
 
         {
             // Initializing reentrancy guard
@@ -196,21 +184,7 @@ library L2UtilsBase {
             address ntv = address(new L2NativeTokenVaultDev());
             vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, ntv.code);
 
-            vm.prank(L2_COMPLEX_UPGRADER_ADDR);
-            L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR).initL2(
-                _args.l1ChainId,
-                _args.aliasedOwner,
-                _args.l2TokenProxyBytecodeHash,
-                _args.legacySharedBridge,
-                _args.l2TokenBeacon,
-                wethToken,
-                TokenBridgingData({
-                    assetId: baseTokenAssetId,
-                    originChainId: _args.l1ChainId,
-                    originToken: ETH_TOKEN_ADDRESS
-                }),
-                TokenMetadata({name: "Ether", symbol: "ETH", decimals: 18})
-            );
+            initializeNativeTokenVault(_args, baseTokenAssetId, wethToken);
 
             vm.store(
                 L2_NATIVE_TOKEN_VAULT_ADDR,
@@ -244,6 +218,47 @@ library L2UtilsBase {
             vm.prank(GWAssetTracker(GW_ASSET_TRACKER_ADDR).owner());
             GWAssetTracker(GW_ASSET_TRACKER_ADDR).setGatewaySettlementFee(settlementFee);
         }
+    }
+
+    function deployAssetTracker(uint256 _l1ChainId, bytes32 _baseTokenAssetId) internal {
+        vm.etch(L2_ASSET_TRACKER_ADDR, address(new L2AssetTracker()).code);
+        vm.prank(L2_COMPLEX_UPGRADER_ADDR);
+        L2AssetTracker(L2_ASSET_TRACKER_ADDR).initL2(_l1ChainId, _baseTokenAssetId, false);
+    }
+
+    function deployAssetRouter(SystemContractsArgs memory _args, bytes32 _baseTokenAssetId) internal {
+        vm.etch(L2_ASSET_ROUTER_ADDR, address(new L2AssetRouter()).code);
+        vm.prank(L2_COMPLEX_UPGRADER_ADDR);
+        L2AssetRouter(L2_ASSET_ROUTER_ADDR).initL2(
+            _args.l1ChainId,
+            _args.eraChainId,
+            IL1AssetRouter(_args.l1AssetRouter),
+            IL2SharedBridgeLegacy(_args.legacySharedBridge),
+            _baseTokenAssetId,
+            _args.aliasedOwner
+        );
+    }
+
+    function initializeNativeTokenVault(
+        SystemContractsArgs memory _args,
+        bytes32 _baseTokenAssetId,
+        address _wethToken
+    ) internal {
+        vm.prank(L2_COMPLEX_UPGRADER_ADDR);
+        L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR).initL2(
+            _args.l1ChainId,
+            _args.aliasedOwner,
+            _args.l2TokenProxyBytecodeHash,
+            _args.legacySharedBridge,
+            _args.l2TokenBeacon,
+            _wethToken,
+            TokenBridgingData({
+                assetId: _baseTokenAssetId,
+                originChainId: _args.l1ChainId,
+                originToken: ETH_TOKEN_ADDRESS
+            }),
+            TokenMetadata({name: "Ether", symbol: "ETH", decimals: 18})
+        );
     }
 
     /// @notice Sets up token balances and approvals for chain operators to pay settlement fees

@@ -26,15 +26,8 @@ import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
 import {L2AssetTracker} from "contracts/bridge/asset-tracker/L2AssetTracker.sol";
 import {MAX_TOKEN_BALANCE} from "contracts/bridge/asset-tracker/IAssetTrackerBase.sol";
-import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
-import {IL2SharedBridgeLegacy} from "contracts/bridge/interfaces/IL2SharedBridgeLegacy.sol";
 import {MessageHashing} from "contracts/common/libraries/MessageHashing.sol";
-import {
-    BridgehubL2TransactionRequest,
-    L2Message,
-    TokenBridgingData,
-    TokenMetadata
-} from "contracts/common/Messaging.sol";
+import {BridgehubL2TransactionRequest, L2Message} from "contracts/common/Messaging.sol";
 import {ETH_TOKEN_ADDRESS, REQUIRED_L2_GAS_PRICE_PER_PUBDATA} from "contracts/common/Config.sol";
 import {WithdrawalAlreadyFinalized, InvalidProof} from "contracts/common/L1ContractErrors.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
@@ -43,7 +36,6 @@ import {
     L2_NATIVE_TOKEN_VAULT_ADDR,
     L2_TO_L1_MESSENGER_SYSTEM_CONTRACT_ADDR,
     L2_ASSET_TRACKER_ADDR,
-    L2_COMPLEX_UPGRADER_ADDR,
     L2_CHAIN_ASSET_HANDLER_ADDR,
     L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT_ADDR
 } from "contracts/common/l2-helpers/L2ContractAddresses.sol";
@@ -54,6 +46,8 @@ import {AddressAliasHelper} from "contracts/vendor/AddressAliasHelper.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 import {RecordingEraMessenger} from "test/helpers/RecordingEraMessenger.sol";
 import {RecordingEraChain} from "test/helpers/RecordingEraChain.sol";
+import {SystemContractsArgs} from "../l2-tests-abstract/Utils.sol";
+import {L2UtilsBase} from "../l2-tests-in-l1-context/L2UtilsBase.sol";
 
 // Both chains share a local EVM but have separate contracts and explicit chain-ID handoffs.
 // Message delivery and the operator queue/batch submission are emulated. The real MessageRoot
@@ -580,6 +574,8 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
                 )
             )
         );
+        // The ecosystem deployer takes the Era endpoint from its config. The recorder needs this Bridgehub
+        // and must exist before the nullifier and router can be constructed with its address.
         _system.chain = new RecordingEraChain(
             address(_system.bridgehub),
             address(this),
@@ -677,36 +673,24 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         vm.chainId(ERA_CHAIN_ID);
         address _aliasedOwner = AddressAliasHelper.applyL1ToL2Alias(address(this));
         UpgradeableBeacon _eraBeacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
-        // Code installation models genesis deployment. All state is initialized through production entrypoints.
-        vm.etch(L2_ASSET_ROUTER_ADDR, address(new L2AssetRouter()).code);
-        vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, address(new L2NativeTokenVault()).code);
-        vm.etch(L2_ASSET_TRACKER_ADDR, address(new L2AssetTracker()).code);
+        SystemContractsArgs memory _args;
+        _args.l1ChainId = L1_CHAIN_ID;
+        _args.eraChainId = ERA_CHAIN_ID;
+        _args.l1AssetRouter = address(_system.l1Router);
+        _args.l2TokenBeacon = address(_eraBeacon);
+        _args.l2TokenProxyBytecodeHash = bytes32(uint256(1));
+        _args.aliasedOwner = _aliasedOwner;
+
         vm.etch(L2_CHAIN_ASSET_HANDLER_ADDR, address(new DummyChainAssetHandler()).code);
         vm.etch(L2_SYSTEM_CONTEXT_SYSTEM_CONTRACT_ADDR, address(new RecordingEraSystemContext(L1_CHAIN_ID)).code);
+        L2UtilsBase.deployAssetTracker(L1_CHAIN_ID, _baseTokenAssetId);
+        L2UtilsBase.deployAssetRouter(_args, _baseTokenAssetId);
+        vm.etch(L2_NATIVE_TOKEN_VAULT_ADDR, address(new L2NativeTokenVault()).code);
+        L2UtilsBase.initializeNativeTokenVault(_args, _baseTokenAssetId, _weth);
+
         _system.eraRouter = L2AssetRouter(L2_ASSET_ROUTER_ADDR);
         _system.eraVault = L2NativeTokenVault(L2_NATIVE_TOKEN_VAULT_ADDR);
         _system.eraTracker = L2AssetTracker(L2_ASSET_TRACKER_ADDR);
-        vm.startPrank(L2_COMPLEX_UPGRADER_ADDR);
-        _system.eraTracker.initL2(L1_CHAIN_ID, _baseTokenAssetId, false);
-        _system.eraRouter.initL2(
-            L1_CHAIN_ID,
-            ERA_CHAIN_ID,
-            IL1AssetRouter(address(_system.l1Router)),
-            IL2SharedBridgeLegacy(address(0)),
-            _baseTokenAssetId,
-            _aliasedOwner
-        );
-        _system.eraVault.initL2(
-            L1_CHAIN_ID,
-            _aliasedOwner,
-            bytes32(uint256(1)),
-            address(0),
-            address(_eraBeacon),
-            _weth,
-            TokenBridgingData({assetId: _baseTokenAssetId, originChainId: L1_CHAIN_ID, originToken: ETH_TOKEN_ADDRESS}),
-            TokenMetadata({name: "Ether", symbol: "ETH", decimals: 18})
-        );
-        vm.stopPrank();
         if (
             _system.eraRouter.owner() != _aliasedOwner ||
             address(_system.eraRouter.L1_ASSET_ROUTER()) != address(_system.l1Router) ||
