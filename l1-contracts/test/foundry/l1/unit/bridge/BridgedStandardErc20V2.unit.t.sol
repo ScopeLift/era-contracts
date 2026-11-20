@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {Test} from "forge-std/Test.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
-import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
 import {IERC20Upgradeable} from "@openzeppelin/contracts-upgradeable-v4/token/ERC20/IERC20Upgradeable.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
@@ -13,9 +11,9 @@ import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandar
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
-import {L1ZkTokenFixture} from "../../../../fixtures/L1ZkTokenFixture.sol";
+import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 
-contract BridgedStandardErc20V2Test is Test, L1ZkTokenFixture {
+contract BridgedStandardErc20V2Test is L1ZkTokenDeploymentHelpers {
     // The L1ZkToken fixture caps supply at 21 billion tokens.
     uint256 internal constant GOVERNANCE_TOKEN_MAX_SUPPLY = 21_000_000_000 ether;
 
@@ -47,13 +45,7 @@ contract BridgedStandardErc20V2Test is Test, L1ZkTokenFixture {
     }
 
     function _governanceMintUnauthorizedError() internal view returns (bytes memory) {
-        return
-            abi.encodePacked(
-                "AccessControl: account ",
-                Strings.toHexString(uint160(address(token)), 20),
-                " is missing role ",
-                Strings.toHexString(uint256(governanceToken.MINTER_ROLE()), 32)
-            );
+        return _accessControlMissingRoleError(address(token), governanceToken.MINTER_ROLE());
     }
 
     function _mintGovernanceTokensToAccount(address _account, uint256 _amount) internal {

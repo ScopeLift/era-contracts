@@ -2,7 +2,6 @@
 pragma solidity 0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
-import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
@@ -249,9 +248,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         _finalizeWithdrawal(_withdrawal);
 
         BridgedStandardErc20V2 _bridgedToken = BridgedStandardErc20V2(system.l1Vault.tokenAddress(_assetId));
-        bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
         assertEq(address(_bridgedToken), _expectedToken);
-        assertEq(address(uint160(uint256(vm.load(address(_bridgedToken), _beaconSlot)))), address(system.l1Beacon));
+        assertEq(_readProxyBeacon(address(_bridgedToken)), address(system.l1Beacon));
         assertEq(_bridgedToken.BRIDGED_ZK_TOKEN(), address(system.bridgedZk));
         assertEq(address(_bridgedToken.L1_ZK_TOKEN()), address(system.governanceToken));
         assertEq(_bridgedToken.nativeTokenVault(), address(system.l1Vault));
@@ -356,7 +354,9 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(system.eraZk, ethereumRecipient, ZK_AMOUNT);
         system.governanceToken.revokeRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedZk));
 
-        vm.expectRevert(_governanceMintUnauthorizedError());
+        vm.expectRevert(
+            _accessControlMissingRoleError(address(system.bridgedZk), system.governanceToken.MINTER_ROLE())
+        );
         _finalizeWithdrawal(_withdrawal);
         _assertUnclaimedWithdrawalAfterMigration(_withdrawal);
 
@@ -445,16 +445,6 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
                     abi.encode(_assetId, DataEncoding.encodeBridgeBurnData(_amount, eraRecipient, _l1Token))
                 )
             });
-    }
-
-    function _governanceMintUnauthorizedError() internal view returns (bytes memory) {
-        return
-            abi.encodePacked(
-                "AccessControl: account ",
-                Strings.toHexString(uint160(address(system.bridgedZk)), 20),
-                " is missing role ",
-                Strings.toHexString(uint256(system.governanceToken.MINTER_ROLE()), 32)
-            );
     }
 
     function _fundEraToken(IERC20 _token, uint256 _amount) internal virtual;
@@ -685,7 +675,7 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
         _system.l1Vault.registerEthToken();
         _system.bridgehub.addChainTypeManager(address(this));
         _system.bridgehub.registerAlreadyDeployedZKChain(ERA_CHAIN_ID, address(_system.chain));
-        _system.governanceToken = _deployL1ZkTokenBytecodeFixture();
+        (_system.governanceToken, ) = _deployL1ZkTokenFixture();
 
         _installEraContracts(_system, _baseTokenAssetId, _weth);
         vm.chainId(L1_CHAIN_ID);

@@ -12,7 +12,6 @@ import {
     GenerateSepoliaStageBridgeMigrationCalldata,
     SepoliaStageBridgeMigrationConfig
 } from "test/helpers/SepoliaStageBridgeMigrationScripts.sol";
-import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
@@ -198,14 +197,8 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         _executeGeneratedBeaconUpgrade();
 
         // Deliberately omit the first governance action to verify the cross-token rollback.
-        bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
         vm.expectRevert(
-            abi.encodePacked(
-                "AccessControl: account ",
-                Strings.toHexString(uint160(address(system.bridgedToken)), 20),
-                " is missing role ",
-                Strings.toHexString(uint256(_minterRole), 32)
-            )
+            _accessControlMissingRoleError(address(system.bridgedToken), system.governanceToken.MINTER_ROLE())
         );
         vm.prank(holder);
         system.bridgedToken.migrateBalance(HOLDER_BALANCE);
@@ -493,7 +486,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         bytes32 _assetId,
         address _originToken
     ) internal view {
-        bytes32 _beaconSlot = bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1);
         if (
             _bridge.vault.tokenAddress(_assetId) != address(_token) ||
             _bridge.vault.assetId(address(_token)) != _assetId ||
@@ -502,7 +494,7 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
             _token.assetId() != _assetId ||
             _token.nativeTokenVault() != address(_bridge.vault) ||
             _token.originToken() != _originToken ||
-            address(uint160(uint256(vm.load(address(_token), _beaconSlot)))) != address(system.beacon)
+            _readProxyBeacon(address(_token)) != address(system.beacon)
         ) {
             revert BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge("Era token registration");
         }
