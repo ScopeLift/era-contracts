@@ -2,7 +2,6 @@
 pragma solidity 0.8.28;
 
 // solhint-disable no-console, reason-string, gas-custom-errors
-import {Script} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {console2} from "forge-std/console2.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
@@ -10,8 +9,9 @@ import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {BridgeMigrationNetworkConfig} from "./BridgeMigrationNetworkConfig.sol";
 
-abstract contract BridgeMigrationScript is Script {
+abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
     error BridgeMigrationScript__InvalidMinterRoleAdmin(address minterRoleAdmin, bytes32 requiredRole);
     error BridgeMigrationScript__WrongNetwork(uint256 expectedChainId, uint256 actualChainId);
 
@@ -39,7 +39,20 @@ abstract contract BridgeMigrationScript is Script {
         isLogging = false;
     }
 
-    function _getDeploymentParams() internal view virtual returns (DeploymentParams memory);
+    function _getDeploymentParams() internal view returns (DeploymentParams memory) {
+        NetworkConfig memory _config = _getNetworkConfig();
+        if (block.chainid != _config.chainId) {
+            revert BridgeMigrationScript__WrongNetwork(_config.chainId, block.chainid);
+        }
+        return
+            DeploymentParams({
+                bridgedZkToken: BridgedStandardERC20(_config.bridgedZkToken),
+                beacon: UpgradeableBeacon(_config.beacon),
+                expectedImplementation: _config.expectedImplementation,
+                l1ZkToken: IL1ZkToken(vm.envAddress(string.concat(_config.networkPrefix, "_L1_ZK_TOKEN"))),
+                minterRoleAdmin: vm.envAddress(string.concat(_config.networkPrefix, "_MINTER_ROLE_ADMIN"))
+            });
+    }
 
     function _validateTestOnlyExecution() internal view {
         // Hard development lock. There is deliberately no environment variable or CLI opt-out.

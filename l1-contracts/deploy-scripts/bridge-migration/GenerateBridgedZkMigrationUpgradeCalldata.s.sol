@@ -32,7 +32,12 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
         _generateUpgradeCalldata(_params, _implementation, _validation);
     }
 
-    function _getImplementation() internal view virtual returns (BridgedStandardErc20V2);
+    function _getImplementation() internal view returns (BridgedStandardErc20V2) {
+        return
+            BridgedStandardErc20V2(
+                vm.envAddress(string.concat(_getNetworkConfig().networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION"))
+            );
+    }
 
     function _generateUpgradeCalldata(
         DeploymentParams memory _params,
