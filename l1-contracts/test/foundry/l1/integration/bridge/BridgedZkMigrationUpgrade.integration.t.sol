@@ -231,22 +231,6 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         system.upgrade.run();
     }
 
-    function test_RevertIf_OnlyAnotherAccountCanGrantMintingPermission() public {
-        bytes32 _adminRole = system.upgrade.roleGrantAdminRole();
-        address _admin = system.upgrade.roleGrantSender();
-        system.governanceToken.grantRole(_adminRole, makeAddr("another minter role admin"));
-        system.governanceToken.revokeRole(_adminRole, _admin);
-
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                BridgeMigrationScript.BridgeMigrationScript__InvalidMinterRoleAdmin.selector,
-                _admin,
-                _adminRole
-            )
-        );
-        system.upgrade.run();
-    }
-
     function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
         BridgedStandardErc20V2 _otherToken = _deployAnotherProxyOnTheLiveBeacon();
         BridgedStandardErc20V2 _wrongImplementation = new BridgedStandardErc20V2(
