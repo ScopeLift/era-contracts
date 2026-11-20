@@ -114,11 +114,11 @@ concretes, and applies their calldata as the authorized token administrator and 
 verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
 approval or timelocks.
 
-**Temporary L1 token dependency:** the tests CREATE an implementation from the checked-in
-`test/fixtures/L1ZkTokenFixture.sol`, then deploy a transparent proxy with atomic initialization. This
-uses the actual token runtime rather than a token mock. It is a test fixture, not a production token
-deployment script. Once the actual `L1ZkToken` deployment is available, replace the fixture helper with
-the real token deployment script or deployed proxy address. For an already-deployed token:
+**Temporary L1 token dependency:** the unit and fork tests share the deployment helper in
+`test/fixtures/L1ZkTokenFixture.sol`. It creates an implementation with the checked-in token runtime
+and atomically initializes a transparent proxy. Once the actual `L1ZkToken` deployment is available,
+replace the fixture helper with the real token deployment script or deployed proxy address. An
+already-deployed token also requires updates to the fork setup.
 
 - Advance the fork pins past its deployment and recheck the beacon configuration.
 - Update both the setup role check and the grant helper to use its real role administrator.

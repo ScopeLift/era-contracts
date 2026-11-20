@@ -5,8 +5,6 @@ import {Test} from "forge-std/Test.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
-import {ProxyAdmin} from "@openzeppelin/contracts-v4/proxy/transparent/ProxyAdmin.sol";
-import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {L1ZkTokenFixture} from "test/fixtures/L1ZkTokenFixture.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
@@ -21,17 +19,6 @@ import {DeployBridgedZkMigrationSepolia} from "deploy-scripts/bridge-migration/D
 import {GenerateBridgedZkMigrationUpgradeCalldata} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataMainnet} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataSepolia} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol";
-
-// Test-only creation code installs the checked-in runtime as an ordinary CREATE deployment.
-// This does not exercise the token's original constructor; replace it with the actual L1ZkToken
-// implementation deployment when that source is available to this project.
-contract L1ZkTokenRuntimeDeployment {
-    constructor(bytes memory _runtime) {
-        assembly ("memory-safe") {
-            return(add(_runtime, 0x20), mload(_runtime))
-        }
-    }
-}
 
 abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     struct SystemUnderTest {
@@ -342,7 +329,7 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     ) internal returns (SystemUnderTest memory) {
         _validateForkDependency(_bridgedToken, "bridged ZK proxy", _networkPrefix);
         _validateForkDependency(_beacon, "shared beacon", _networkPrefix);
-        IL1ZkToken _governanceToken = _deployL1ZkTokenBytecodeFixture();
+        (IL1ZkToken _governanceToken, ) = _deployL1ZkTokenFixture();
         address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
         vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
@@ -370,26 +357,6 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
                 upgrade: _upgrade,
                 previousImplementation: _previousImplementation
             });
-    }
-
-    function _deployL1ZkTokenBytecodeFixture() internal returns (IL1ZkToken) {
-        // Replace this helper with the actual L1ZkToken deployment script once its source is integrated.
-        // For an already-deployed token, return its address and use its real role administrator in the grant helper.
-        bytes memory _runtime = vm.parseBytes(L1_ZK_TOKEN_RUNTIME);
-        if (_runtime.length == 0) {
-            revert(
-                "BridgedZkMigrationUpgradeTest: L1ZkToken runtime fixture is empty; regenerate the checked-in fixture"
-            );
-        }
-
-        address _implementation = address(new L1ZkTokenRuntimeDeployment(_runtime));
-        ProxyAdmin _proxyAdmin = new ProxyAdmin();
-        TransparentUpgradeableProxy _proxy = new TransparentUpgradeableProxy(
-            _implementation,
-            address(_proxyAdmin),
-            abi.encodeCall(IL1ZkToken.initialize, (address(this), address(this), 0))
-        );
-        return IL1ZkToken(address(_proxy));
     }
 
     function _fundLegacyHolderAndApproveSpender() internal {
