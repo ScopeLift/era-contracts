@@ -261,8 +261,9 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function test_RevertIf_TheImplementationDoesNotMatchTheConfiguredMigration() public {
+        BridgedStandardErc20V2 _otherToken = _deployAnotherProxyOnTheLiveBeacon();
         BridgedStandardErc20V2 _wrongImplementation = new BridgedStandardErc20V2(
-            makeAddr("different bridged proxy"),
+            address(_otherToken),
             system.governanceToken
         );
         _expectCalldataGenerationToRevert(
@@ -399,7 +400,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
     }
 
     function _fundLegacyHolderAndApproveSpender() internal {
-        deal(address(system.bridgedToken), holder, HOLDER_BALANCE, true);
+        vm.prank(system.bridgedToken.nativeTokenVault());
+        system.bridgedToken.bridgeMint(holder, HOLDER_BALANCE);
         vm.prank(holder);
         system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
     }
