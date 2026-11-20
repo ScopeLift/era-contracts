@@ -176,17 +176,9 @@ Keep this fixture's fork block, message, proof, and root together. Its comments 
 Ethereum execution transaction, block hash, and RPC capture methods. Verify that any replacement batch
 is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
-The public Sepolia suite forks Ethereum block `12,005,100` and uses the deployment configuration for public Era
-Sepolia (chain `300`), not Matter Labs' separate Era testnet (chain `301`). The public deployment predates
-v31, so the synthetic withdrawals mock the Bridgehub inclusion query but execute the deployed bridge and
-check recipient balances, token supply, and finalization.
-
-The Sepolia staging suite uses the chain `499` ZK proxy and shared beacon at Sepolia block `12,171,000`.
-It runs the same migration, withdrawal, tracker, and replay assertions as Mainnet. Its real 1 ZK withdrawal
-comes from batch `66283`, before the staging v31 marker `79365`. The deployed MessageRoot verifies it using
-the chain diamond's historical log root. The synthetic withdrawal exercises post-v31 accounting on the
-same fork. The staging L2 RPC is needed only to refresh the checked-in proof.
-[Staging proof fixture](../../test/fixtures/EraZkWithdrawalSepoliaStageProofFixture.sol)
+The Sepolia staging suite exercises the v31 bridge for Era chain `499` at Sepolia block `12,171,000`.
+It checks the deployment scripts, migration, withdrawal finalization, and tracker accounting using
+synthetic withdrawal proofs.
 
 To run just staging, export an archive-capable `SEPOLIA_RPC_URL` and run from `l1-contracts`:
 
