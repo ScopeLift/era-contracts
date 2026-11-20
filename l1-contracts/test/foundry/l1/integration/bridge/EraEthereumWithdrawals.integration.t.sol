@@ -3,7 +3,6 @@ pragma solidity 0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
-import {TransparentUpgradeableProxy} from "@openzeppelin/contracts-v4/proxy/transparent/TransparentUpgradeableProxy.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
@@ -12,15 +11,10 @@ import {L2AssetRouter} from "contracts/bridge/asset-router/L2AssetRouter.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {L2NativeTokenVault} from "contracts/bridge/ntv/L2NativeTokenVault.sol";
-import {INativeTokenVaultBase} from "contracts/bridge/ntv/INativeTokenVaultBase.sol";
-import {IL1NativeTokenVault} from "contracts/bridge/ntv/IL1NativeTokenVault.sol";
 import {IL1Nullifier, FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
-import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
 import {L2TransactionRequestTwoBridgesOuter} from "contracts/core/bridgehub/IBridgehubBase.sol";
-import {ICTMDeploymentTracker} from "contracts/core/ctm-deployment/ICTMDeploymentTracker.sol";
-import {IMessageRootBase} from "contracts/core/message-root/IMessageRoot.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
 import {L2AssetTracker} from "contracts/bridge/asset-tracker/L2AssetTracker.sol";
@@ -52,16 +46,14 @@ import {RecordingEraChain} from "test/helpers/RecordingEraChain.sol";
 import {
     ERA_MAINNET_CHAIN_ID as ERA_CHAIN_ID,
     WITHDRAWAL_TEST_MAX_ZK_CHAINS,
-    WITHDRAWAL_TEST_POST_DIAMOND_UPGRADE_FIRST_BATCH,
-    WITHDRAWAL_TEST_POST_LEGACY_BRIDGE_UPGRADE_FIRST_BATCH,
-    WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_BATCH,
-    WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_TX_NUMBER,
     WITHDRAWAL_TEST_TOKEN_PROXY_HASH_PLACEHOLDER,
     WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
     WITHDRAWAL_TEST_MAX_ZK_AMOUNT
 } from "test/foundry/TestConstants.sol";
 import {SystemContractsArgs} from "../l2-tests-abstract/Utils.sol";
 import {L2UtilsBase} from "../l2-tests-in-l1-context/L2UtilsBase.sol";
+import {DeployL1CoreContractsIntegrationScript} from "../deploy-scripts/DeployL1CoreContractsIntegration.s.sol";
+import {Config as L1CoreConfig, CoreDeployedAddresses} from "deploy-scripts/ecosystem/DeployL1CoreUtils.s.sol";
 
 // Both chains share a local EVM but have separate contracts and explicit chain-ID handoffs.
 // Message delivery and the operator queue/batch submission are emulated. The real MessageRoot
@@ -549,132 +541,33 @@ contract EraEthereumWithdrawalsLocal is EraEthereumWithdrawalsTest {
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory _system) {
-        address _proxyAdmin = makeAddr("Withdrawal bridge proxy admin");
         address _weth = makeAddr("Withdrawal bridge WETH");
         bytes32 _baseTokenAssetId = DataEncoding.encodeNTVAssetId(L1_CHAIN_ID, ETH_TOKEN_ADDRESS);
-        L1Bridgehub _bridgehubImplementation = new L1Bridgehub(address(this), WITHDRAWAL_TEST_MAX_ZK_CHAINS);
-        _system.bridgehub = L1Bridgehub(
-            address(
-                new TransparentUpgradeableProxy(
-                    address(_bridgehubImplementation),
-                    _proxyAdmin,
-                    abi.encodeCall(_bridgehubImplementation.initialize, (address(this)))
-                )
-            )
-        );
-        DummyChainAssetHandler _chainAssetHandler = new DummyChainAssetHandler();
-        L1MessageRoot _messageRootImplementation = new L1MessageRoot(
-            address(_system.bridgehub),
-            ERA_CHAIN_ID,
-            address(_chainAssetHandler)
-        );
-        _system.messageRoot = L1MessageRoot(
-            address(
-                new TransparentUpgradeableProxy(
-                    address(_messageRootImplementation),
-                    _proxyAdmin,
-                    abi.encodeCall(_messageRootImplementation.initialize, ())
-                )
-            )
-        );
-        // The ecosystem deployer takes the Era endpoint from its config. The recorder needs this Bridgehub
-        // and must exist before the nullifier and router can be constructed with its address.
-        _system.chain = new RecordingEraChain(
-            address(_system.bridgehub),
-            address(this),
-            ERA_CHAIN_ID,
-            _baseTokenAssetId
-        );
-        L1Nullifier _nullifierImplementation = new L1Nullifier(
-            IL1Bridgehub(address(_system.bridgehub)),
-            IMessageRootBase(address(_system.messageRoot)),
-            ERA_CHAIN_ID,
-            address(_system.chain)
-        );
-        _system.nullifier = L1Nullifier(
-            payable(
-                address(
-                    new TransparentUpgradeableProxy(
-                        address(_nullifierImplementation),
-                        _proxyAdmin,
-                        abi.encodeCall(
-                            _nullifierImplementation.initialize,
-                            (
-                                address(this),
-                                WITHDRAWAL_TEST_POST_DIAMOND_UPGRADE_FIRST_BATCH,
-                                WITHDRAWAL_TEST_POST_LEGACY_BRIDGE_UPGRADE_FIRST_BATCH,
-                                WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_BATCH,
-                                WITHDRAWAL_TEST_LEGACY_BRIDGE_LAST_DEPOSIT_TX_NUMBER
-                            )
-                        )
-                    )
-                )
-            )
-        );
-        L1AssetRouter _routerImplementation = new L1AssetRouter(
-            _weth,
-            address(_system.bridgehub),
-            address(_system.nullifier),
-            ERA_CHAIN_ID,
-            address(_system.chain)
-        );
-        _system.l1Router = L1AssetRouter(
-            payable(
-                address(
-                    new TransparentUpgradeableProxy(
-                        address(_routerImplementation),
-                        _proxyAdmin,
-                        abi.encodeCall(_routerImplementation.initialize, (address(this)))
-                    )
-                )
-            )
-        );
-        _system.l1Beacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
-        L1NativeTokenVault _vaultImplementation = new L1NativeTokenVault(
-            _weth,
-            address(_system.l1Router),
-            IL1Nullifier(address(_system.nullifier))
-        );
-        _system.l1Vault = L1NativeTokenVault(
-            payable(
-                address(
-                    new TransparentUpgradeableProxy(
-                        address(_vaultImplementation),
-                        _proxyAdmin,
-                        abi.encodeCall(_vaultImplementation.initialize, (address(this), address(_system.l1Beacon)))
-                    )
-                )
-            )
-        );
-        _system.bridgehub.setAddresses(
-            address(_system.l1Router),
-            ICTMDeploymentTracker(address(0)),
-            IMessageRootBase(address(_system.messageRoot)),
-            address(_chainAssetHandler),
-            address(0)
-        );
-        L1AssetTracker _trackerImplementation = new L1AssetTracker(
-            address(_system.bridgehub),
-            address(_system.l1Vault),
-            address(_system.messageRoot)
-        );
-        _system.l1Tracker = L1AssetTracker(
-            address(
-                new TransparentUpgradeableProxy(
-                    address(_trackerImplementation),
-                    _proxyAdmin,
-                    abi.encodeCall(_trackerImplementation.initialize, (address(this)))
-                )
-            )
-        );
-        _system.l1Tracker.setAddresses();
-        _system.l1Vault.setAssetTracker(address(_system.l1Tracker));
-        _system.l1Router.setNativeTokenVault(INativeTokenVaultBase(address(_system.l1Vault)));
-        _system.nullifier.setL1AssetRouter(address(_system.l1Router));
-        _system.nullifier.setL1NativeTokenVault(IL1NativeTokenVault(address(_system.l1Vault)));
-        _system.l1Vault.registerEthToken();
+        _system.chain = new RecordingEraChain(address(this), ERA_CHAIN_ID, _baseTokenAssetId);
+        L1CoreConfig memory _config;
+        _config.l1ChainId = L1_CHAIN_ID;
+        _config.deployerAddress = tx.origin;
+        _config.ownerAddress = address(this);
+        _config.eraChainId = ERA_CHAIN_ID;
+        _config.eraDiamondProxyAddress = address(_system.chain);
+        _config.contracts.maxNumberOfChains = WITHDRAWAL_TEST_MAX_ZK_CHAINS;
+        _config.tokens.tokenWethAddress = _weth;
+
+        DeployL1CoreContractsIntegrationScript _deployer = new DeployL1CoreContractsIntegrationScript();
+        CoreDeployedAddresses memory _deployed = _deployer.deployEcosystem(_config);
+        _system.bridgehub = L1Bridgehub(_deployed.bridgehub.proxies.bridgehub);
+        _system.messageRoot = L1MessageRoot(_deployed.bridgehub.proxies.messageRoot);
+        _system.nullifier = L1Nullifier(payable(_deployed.bridges.proxies.l1Nullifier));
+        _system.l1Router = L1AssetRouter(payable(_deployed.bridges.proxies.l1AssetRouter));
+        _system.l1Vault = L1NativeTokenVault(payable(_deployed.bridges.proxies.l1NativeTokenVault));
+        _system.l1Beacon = UpgradeableBeacon(_deployed.bridges.bridgedTokenBeacon);
+        _system.l1Tracker = L1AssetTracker(_deployed.bridgehub.proxies.assetTracker);
+
+        _system.chain.bindBridgehub(address(_system.bridgehub));
+        vm.startPrank(_system.bridgehub.owner());
         _system.bridgehub.addChainTypeManager(address(this));
         _system.bridgehub.registerAlreadyDeployedZKChain(ERA_CHAIN_ID, address(_system.chain));
+        vm.stopPrank();
         (_system.governanceToken, ) = _deployL1ZkTokenFixture();
 
         _installEraContracts(_system, _baseTokenAssetId, _weth);

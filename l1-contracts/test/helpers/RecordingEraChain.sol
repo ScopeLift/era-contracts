@@ -9,22 +9,32 @@ import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 contract RecordingEraChain {
     // Thrown when a caller is not authorized to operate the modeled boundary.
     error RecordingEraChain__Unauthorized(address caller);
+    error RecordingEraChain__InvalidBridgehubBinding(address bridgehub);
 
-    // The real Bridgehub permitted to register this chain and enqueue requests.
-    address public immutable BRIDGEHUB;
     // The test permitted to submit batch roots for messages emitted by the Era router.
     address public immutable TEST_ADMIN;
     uint256 public immutable CHAIN_ID;
     bytes32 public immutable BASE_TOKEN_ASSET_ID;
 
+    address private bridgehub;
+
     // The encoded L2 transaction requests received from Bridgehub.
     bytes[] private requests;
 
-    constructor(address _bridgehub, address _testAdmin, uint256 _chainId, bytes32 _baseTokenAssetId) {
-        BRIDGEHUB = _bridgehub;
+    constructor(address _testAdmin, uint256 _chainId, bytes32 _baseTokenAssetId) {
         TEST_ADMIN = _testAdmin;
         CHAIN_ID = _chainId;
         BASE_TOKEN_ASSET_ID = _baseTokenAssetId;
+    }
+
+    function bindBridgehub(address _bridgehub) external {
+        if (msg.sender != TEST_ADMIN) {
+            revert RecordingEraChain__Unauthorized(msg.sender);
+        }
+        if (bridgehub != address(0) || _bridgehub.code.length == 0) {
+            revert RecordingEraChain__InvalidBridgehubBinding(_bridgehub);
+        }
+        bridgehub = _bridgehub;
     }
 
     // Returns the number of queued L2 requests.
@@ -54,7 +64,7 @@ contract RecordingEraChain {
     }
 
     function getBridgehub() external view returns (address) {
-        return BRIDGEHUB;
+        return bridgehub;
     }
 
     function getTotalBatchesExecuted() external pure returns (uint256) {
@@ -78,7 +88,7 @@ contract RecordingEraChain {
 
     // Reverts unless the caller is the configured Bridgehub.
     function _revertIfCallerIsNotBridgehub() internal view {
-        if (msg.sender != BRIDGEHUB) {
+        if (msg.sender != bridgehub) {
             revert RecordingEraChain__Unauthorized(msg.sender);
         }
     }

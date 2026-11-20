@@ -80,7 +80,11 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
         outputPath = string.concat(root, outputPath);
 
         initializeConfig(inputPath);
+        _deployCoreContracts(vm.envOr("USE_DUMMY_MESSAGE_ROOT", false));
+        saveOutput(outputPath);
+    }
 
+    function _deployCoreContracts(bool _useDummyMessageRoot) internal {
         (coreAddresses.shared.governance) = deploySimpleContract("Governance", false);
         (coreAddresses.shared.bridgehubAdmin) = deploySimpleContract("ChainAdminOwnable", false);
         coreAddresses.shared.transparentProxyAdmin = deployWithCreate2AndOwner(
@@ -101,13 +105,14 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
             coreAddresses.bridgehub.proxies.chainAssetHandler
         ) = deployTuppWithContract("L1ChainAssetHandler", false);
         {
-            string memory messageRootContract = vm.envOr("USE_DUMMY_MESSAGE_ROOT", false)
-                ? "DummyL1MessageRoot"
-                : "L1MessageRoot";
+            string memory _messageRootContract = "L1MessageRoot";
+            if (_useDummyMessageRoot) {
+                _messageRootContract = "DummyL1MessageRoot";
+            }
             (
                 coreAddresses.bridgehub.implementations.messageRoot,
                 coreAddresses.bridgehub.proxies.messageRoot
-            ) = deployTuppWithContract(messageRootContract, false);
+            ) = deployTuppWithContract(_messageRootContract, false);
         }
 
         (
@@ -154,8 +159,6 @@ contract DeployL1CoreContractsScript is Script, DeployL1CoreUtils, IDeployL1Core
         setBridgehubParams();
 
         updateOwners();
-
-        saveOutput(outputPath);
     }
 
     function setBridgehubParams() internal {
