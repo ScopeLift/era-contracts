@@ -715,6 +715,8 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
     function test_LegacyMigrationPreservesTrackerAccountingForTheNextEraWithdrawal() public {
         _fundLegacyHolderAndApproveSpender();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
         uint256 _l1Balance = deployedBridge.tracker.chainBalance(block.chainid, deployedBridge.zkAssetId);
         uint256 _eraBalance = deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId);
         _grantMintingPermissionThenUpgradeBeacon();
@@ -722,15 +724,15 @@ abstract contract BridgedZkMigrationUpgradeV31Test is BridgedZkMigrationUpgradeT
         vm.prank(holder);
         system.bridgedToken.migrateBalance(HOLDER_BALANCE);
         assertEq(system.bridgedToken.totalSupply(), _legacySupply - HOLDER_BALANCE);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.balanceOf(holder), _governanceBalance + HOLDER_BALANCE);
         assertEq(deployedBridge.tracker.chainBalance(block.chainid, deployedBridge.zkAssetId), _l1Balance);
         assertEq(deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId), _eraBalance);
 
         _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "", 0);
         assertEq(system.bridgedToken.balanceOf(holder), 0);
         assertEq(system.bridgedToken.totalSupply(), _legacySupply - HOLDER_BALANCE);
-        assertEq(system.governanceToken.balanceOf(holder), 2 * HOLDER_BALANCE);
-        assertEq(system.governanceToken.totalSupply(), 2 * HOLDER_BALANCE);
+        assertEq(system.governanceToken.balanceOf(holder), _governanceBalance + 2 * HOLDER_BALANCE);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply + 2 * HOLDER_BALANCE);
         assertEq(
             deployedBridge.tracker.chainBalance(block.chainid, deployedBridge.zkAssetId),
             _l1Balance + HOLDER_BALANCE
