@@ -6,9 +6,10 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {MAINNET_CHAIN_ID} from "contracts/common/Config.sol";
 
 abstract contract BridgeMigrationMainnet is Script {
-    uint256 internal constant CHAIN_ID = 1;
+    uint256 internal constant CHAIN_ID = MAINNET_CHAIN_ID;
     string internal constant NETWORK_PREFIX = "MAINNET";
     address internal constant BRIDGED_ZK_TOKEN = 0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5;
     address internal constant SHARED_BEACON = 0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A;

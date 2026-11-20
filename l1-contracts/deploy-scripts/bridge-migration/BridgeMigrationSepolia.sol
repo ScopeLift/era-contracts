@@ -6,9 +6,10 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
 import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {SEPOLIA_CHAIN_ID} from "contracts/common/Config.sol";
 
 abstract contract BridgeMigrationSepolia is Script {
-    uint256 internal constant CHAIN_ID = 11_155_111;
+    uint256 internal constant CHAIN_ID = SEPOLIA_CHAIN_ID;
     string internal constant NETWORK_PREFIX = "SEPOLIA";
     address internal constant BRIDGED_ZK_TOKEN = 0x2569600E58850a0AaD61F7Dd2569516C3d909521;
     address internal constant SHARED_BEACON = 0xdc02065eFB949dd1a05b999E20aC005FA45D38aF;
