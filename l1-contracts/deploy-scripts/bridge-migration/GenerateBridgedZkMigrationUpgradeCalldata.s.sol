@@ -33,7 +33,6 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
     bytes32 public implementationCodeHash;
 
     function run() public virtual override {
-        _validateTestOnlyExecution();
         NetworkConfig memory _config = _getValidatedNetworkConfig();
         UpgradeParams memory _params = _getUpgradeParams(_config);
         UpgradeValidation memory _validation = _validateUpgradeParams(_params);
@@ -42,7 +41,6 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
     }
 
     function run(BridgedStandardErc20V2 _implementation) public {
-        _validateTestOnlyExecution();
         UpgradeParams memory _params = _getUpgradeParams(_getValidatedNetworkConfig());
         UpgradeValidation memory _validation = _validateUpgradeParams(_params);
         _generateUpgradeCalldata(_params, _implementation, _validation);

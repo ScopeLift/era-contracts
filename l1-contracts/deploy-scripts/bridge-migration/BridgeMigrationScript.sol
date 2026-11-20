@@ -2,7 +2,6 @@
 pragma solidity 0.8.28;
 
 // solhint-disable no-console, reason-string, gas-custom-errors
-import {VmSafe} from "forge-std/Vm.sol";
 import {console2} from "forge-std/console2.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
@@ -31,16 +30,6 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
 
     function _getL1ZkToken(string memory _networkPrefix) internal view returns (IL1ZkToken) {
         return IL1ZkToken(vm.envAddress(string.concat(_networkPrefix, "_L1_ZK_TOKEN")));
-    }
-
-    function _validateTestOnlyExecution() internal view {
-        // Hard development lock. There is deliberately no environment variable or CLI opt-out.
-        if (!vm.isContext(VmSafe.ForgeContext.TestGroup)) {
-            revert(
-                "BridgeMigrationScript: deployment is disabled; these scripts may only run inside Foundry tests. "
-                "Enabling deployment requires an explicitly reviewed source change"
-            );
-        }
     }
 
     function _log(string memory _message) internal view {

@@ -332,7 +332,14 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
         vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
         _deployment.disableLogging();
+        (, , address _deployer) = vm.readCallers();
+        address _expectedImplementation = vm.computeCreateAddress(_deployer, vm.getNonce(_deployer));
         _deployment.run();
+        assertEq(
+            address(_deployment.implementation()),
+            _expectedImplementation,
+            "CREATE must use the broadcast sender"
+        );
 
         // Calldata generation gets its additional inputs after deployment.
         vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));

@@ -1,8 +1,8 @@
 # Bridged ZK migration deployment
 
-These scripts are currently **locked to Foundry tests**. They create `BridgedStandardErc20V2`
-and generate upgrade calldata only inside the test EVM. Do not run them with `forge script`, including
-dry runs. Fork testing uses Ethereum Foundry (`forge`), not EraVM mode.
+These scripts deploy `BridgedStandardErc20V2` and generate the governance calldata to activate it.
+Opted-in dry runs and fork tests execute the same deployment path as an authorized broadcast.
+Use Ethereum Foundry (`forge`) for these L1 scripts.
 The implementation is configured by constructor immutables. Its initializers are disabled, and the
 existing bridged token must **not** be initialized or have its metadata reinitialized during this upgrade.
 
@@ -30,7 +30,7 @@ block **12,005,100**, the blocks used by the integration suite. The
 also identifies the native token vaults.
 
 Supply the exported environment variables for the step you are running. `.env.example` documents
-their names. RPC URLs are needed for read-only fork testing while the scripts are locked.
+their names.
 
 - `MAINNET_RPC_URL` and `SEPOLIA_RPC_URL` supply archive-capable Ethereum RPCs for the Foundry aliases.
 - `MAINNET_L1_ZK_TOKEN` or `SEPOLIA_L1_ZK_TOKEN` supplies the initialized L1 governance-token proxy
@@ -53,24 +53,18 @@ build is rejected even if it exposes the expected getters. Generate calldata wit
 compiler settings used for deployment. Its reference implementation exists only in the simulation
 and is never broadcast or included in the governance calls.
 
-## Deployment lock
+## Deployment broadcast gate
 
-Both base `run()` entrypoints first require Foundry's `TestGroup` execution context, before reading
-configuration or creating contracts. Every `forge script` invocation that evaluates `run()` is
-rejected, including dry runs and broadcasts. There is no environment variable, CLI option, or public function that unlocks them.
-The deployment script also contains no `vm.broadcast` / `vm.startBroadcast` call. Enabling deployment
-requires a deliberate, reviewed source change to remove the guard and restore transaction recording.
+The deploy script validates its inputs, then uses `vm.broadcast()` for the single implementation
+CREATE. `forge script` requires `BRIDGE_MIGRATION_ALLOW_BROADCAST=true` before recording that
+transaction, including previews. Foundry's `--resume` can submit saved preview transactions without
+invoking the script or rechecking the gate. Fork tests exercise the same CREATE in the test EVM.
 
-This guard protects these scripts; it cannot prevent someone from writing another script or deploying
-compiled bytecode independently. Foundry can also replay previously generated transaction artifacts
-without invoking `run()` through its resume mode. Temporary transaction artifacts generated during
-this task have been removed. Do not restore or replay earlier artifacts.
+Preview with the opt-in set and omit `--broadcast`. Review the intended deployer, zero value,
+bridged ZK proxy, and L1 governance token in the preview. Add `--broadcast` only after deployment
+is authorized.
 
-After deployment is explicitly authorized in the future, restore the broadcast boundary and review
-its dry-run transaction list: exactly one CREATE with the intended deployer, zero value, the configured
-bridged ZK proxy, and the intended L1 governance token. No deployment command is enabled at present.
-
-## Upgrade payloads in tests
+## Upgrade payloads
 
 [`GenerateBridgedZkMigrationUpgradeCalldataMainnet`](./GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol)
 and [`GenerateBridgedZkMigrationUpgradeCalldataSepolia`](./GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol)
