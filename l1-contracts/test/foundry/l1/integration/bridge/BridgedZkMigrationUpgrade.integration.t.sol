@@ -901,6 +901,35 @@ contract BridgedZkMigrationUpgradeMainnetScript is
     BridgeMigrationMainnetConfig,
     EraZkWithdrawalV31ProofFixture
 {
+    function test_RevertIf_AHolderWithOnlyGovernanceZkTriesToBridgeLegacyZkToEra() public {
+        _grantMintingPermissionThenUpgradeBeacon();
+        _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "", 0);
+
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
+        uint256 _l1Balance = _readL1TrackerBalance(deployedBridge.zkAssetId);
+        uint256 _eraBalance = deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId);
+        bytes memory _burnData = DataEncoding.encodeBridgeBurnData(
+            HOLDER_BALANCE,
+            eraSender,
+            address(system.bridgedToken)
+        );
+
+        // The vault updates tracker accounting before burning through the upgraded proxy.
+        vm.expectRevert(bytes("ERC20: burn amount exceeds balance"));
+        vm.prank(address(deployedBridge.router));
+        deployedBridge.vault.bridgeBurn(deployedBridge.eraChainId, 0, deployedBridge.zkAssetId, holder, _burnData);
+
+        assertEq(system.bridgedToken.balanceOf(holder), 0);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
+        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply);
+        assertEq(_readL1TrackerBalance(deployedBridge.zkAssetId), _l1Balance);
+        assertEq(deployedBridge.tracker.chainBalance(deployedBridge.eraChainId, deployedBridge.zkAssetId), _eraBalance);
+    }
+
     function _getRealWithdrawalFixture() internal view override returns (RealWithdrawal memory) {
         FinalizeL1DepositParams memory _withdrawal = _getRealV31EraZkWithdrawal();
         L1MessageRoot _root = L1MessageRoot(address(deployedBridge.messageRoot));
