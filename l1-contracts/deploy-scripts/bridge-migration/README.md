@@ -40,9 +40,12 @@ values. Scripts never read a signing key. RPC URLs are only needed for read-only
   produced by the corresponding deployment, when generating upgrade calldata.
 
 The shared network configs reject a wrong chain before reading any network-specific environment input.
-The scripts also check deployed dependencies, proxy beacon slot, expected old implementation, and
-matching token decimals. An unexpected old implementation aborts the run. Review that change before
-updating the network configuration.
+The scripts check that the bridged token uses the configured beacon, that the beacon has code and an
+owner, and that it points to the expected old implementation. They also check L1 token initialization
+and minter-role authority. An unexpected old implementation aborts the run. Review that change before
+updating the network configuration. The `BridgedStandardErc20V2` constructor checks that both token
+addresses have code, are distinct, and report matching decimals.
+
 Calldata generation compares the supplied implementation's entire runtime bytecode with this
 checkout's compiled migration, including its immutable token addresses. A forwarding proxy or another
 build is rejected even if it exposes the expected getters. Generate calldata with the same checkout and

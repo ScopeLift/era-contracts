@@ -81,13 +81,8 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
     function _validateDeploymentParams(
         DeploymentParams memory _params
     ) internal view returns (DeploymentValidation memory _validation) {
-        if (address(_params.bridgedZkToken).code.length == 0 || address(_params.beacon).code.length == 0) {
-            revert("BridgeMigrationScript: bridged token or beacon has no code; check the network configuration");
-        }
-        if (
-            address(_params.l1ZkToken).code.length == 0 || address(_params.l1ZkToken) == address(_params.bridgedZkToken)
-        ) {
-            revert("BridgeMigrationScript: the L1 token must be a deployed governance token distinct from bridged ZK");
+        if (address(_params.beacon).code.length == 0) {
+            revert("BridgeMigrationScript: the configured beacon has no code");
         }
         address _proxyBeacon = address(uint160(uint256(vm.load(address(_params.bridgedZkToken), BEACON_SLOT))));
         if (_proxyBeacon != address(_params.beacon)) {
@@ -101,9 +96,6 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
         _validation.beaconOwner = _params.beacon.owner();
         if (_validation.beaconOwner == address(0)) {
             revert("BridgeMigrationScript: the beacon has no owner and cannot be upgraded");
-        }
-        if (_params.bridgedZkToken.decimals() != IERC20Metadata(address(_params.l1ZkToken)).decimals()) {
-            revert("BridgeMigrationScript: token decimals differ; one-for-one migration would change token value");
         }
         if (bytes(IERC20Metadata(address(_params.l1ZkToken)).name()).length == 0) {
             revert(
