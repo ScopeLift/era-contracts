@@ -178,7 +178,14 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.governanceToken.totalSupply(), _governanceSupply + HOLDER_BALANCE);
     }
 
-    function test_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior() public {
+    function testFuzz_AnotherProxyOnTheSharedBeaconKeepsItsLegacyBridgeBehavior(
+        uint256 _mintAmount,
+        uint256 _burnAmount
+    ) public {
+        _mintAmount = _bound(_mintAmount, 0, type(uint256).max - HOLDER_BALANCE);
+        uint256 _balanceAfterMint = HOLDER_BALANCE + _mintAmount;
+        _burnAmount = _bound(_burnAmount, 0, _balanceAfterMint);
+
         BridgedStandardErc20V2 _otherToken = _deployAnotherProxyOnTheLiveBeacon();
         _otherToken.bridgeMint(holder, HOLDER_BALANCE);
 
@@ -189,11 +196,14 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         vm.prank(holder);
         _otherToken.migrateBalance(HOLDER_BALANCE);
 
-        _otherToken.bridgeMint(holder, HOLDER_BALANCE);
-        _otherToken.bridgeBurn(holder, HOLDER_BALANCE / 2);
+        _otherToken.bridgeMint(holder, _mintAmount);
+        assertEq(_otherToken.balanceOf(holder), _balanceAfterMint);
+        assertEq(_otherToken.totalSupply(), _balanceAfterMint);
 
-        assertEq(_otherToken.balanceOf(holder), (HOLDER_BALANCE * 3) / 2);
-        assertEq(_otherToken.totalSupply(), (HOLDER_BALANCE * 3) / 2);
+        _otherToken.bridgeBurn(holder, _burnAmount);
+        uint256 _balanceAfterBurn = _balanceAfterMint - _burnAmount;
+        assertEq(_otherToken.balanceOf(holder), _balanceAfterBurn);
+        assertEq(_otherToken.totalSupply(), _balanceAfterBurn);
         assertEq(system.governanceToken.balanceOf(holder), 0);
         assertEq(system.governanceToken.totalSupply(), 0);
         assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(_otherToken)));
