@@ -29,25 +29,26 @@ block **12,005,100**, the blocks used by the integration suite. The
 [official network address list](https://docs.zksync.io/zksync-protocol/contracts/l1-contracts/zk-chain-addresses)
 also identifies the native token vaults.
 
-Supply the following exported environment variables; `.env.example` documents their names without
-values. Scripts never read a signing key. RPC URLs are only needed for read-only fork testing while locked.
+Supply the exported environment variables for the step you are running. `.env.example` documents
+their names. RPC URLs are needed for read-only fork testing while the scripts are locked.
 
-- `MAINNET_RPC_URL` / `SEPOLIA_RPC_URL`: archive-capable Ethereum RPCs for the named Foundry aliases.
-- `MAINNET_L1_ZK_TOKEN` / `SEPOLIA_L1_ZK_TOKEN`: the initialized L1 governance-token proxy.
-- `MAINNET_MINTER_ROLE_ADMIN` / `SEPOLIA_MINTER_ROLE_ADMIN`: the nonzero address that will execute
-  the minter-role grant. Both scripts verify that it holds the role returned by `getRoleAdmin(MINTER_ROLE)`.
-- `MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION` / `SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION`: the address
-  produced by the corresponding deployment, when generating upgrade calldata.
+- `MAINNET_RPC_URL` and `SEPOLIA_RPC_URL` supply archive-capable Ethereum RPCs for the Foundry aliases.
+- `MAINNET_L1_ZK_TOKEN` or `SEPOLIA_L1_ZK_TOKEN` supplies the initialized L1 governance-token proxy
+  to both scripts.
+- `MAINNET_MINTER_ROLE_ADMIN` or `SEPOLIA_MINTER_ROLE_ADMIN` supplies the nonzero address that will
+  execute the minter-role grant. The calldata generator checks that it holds the role returned by
+  `getRoleAdmin(MINTER_ROLE)`.
+- `MAINNET_BRIDGE_MIGRATION_IMPLEMENTATION` or `SEPOLIA_BRIDGE_MIGRATION_IMPLEMENTATION` supplies the
+  deployed implementation address to the calldata generator.
 
-The shared network configs reject a wrong chain before reading any network-specific environment input.
-The scripts check that the bridged token uses the configured beacon, that the beacon has code and an
-owner, and that it points to the expected old implementation. They also check L1 token initialization
-and minter-role authority. An unexpected old implementation aborts the run. Review that change before
-updating the network configuration. The `BridgedStandardErc20V2` constructor checks that both token
-addresses have code, are distinct, and report matching decimals.
+Both scripts reject a wrong chain before reading environment inputs and check L1 token initialization.
+Deployment uses the configured bridged token and the supplied L1 token. The `BridgedStandardErc20V2`
+constructor checks that both token addresses have code, are distinct, and report matching decimals.
 
-Calldata generation compares the supplied implementation's entire runtime bytecode with this
-checkout's compiled migration, including its immutable token addresses. A forwarding proxy or another
+Calldata generation checks the configured beacon's code, proxy wiring, owner, and expected old
+implementation. An unexpected old implementation aborts the run. Review that change before updating
+the network configuration. The generator also compares the supplied implementation's runtime bytecode
+with this checkout's compiled migration, including its immutable token addresses. A forwarding proxy or another
 build is rejected even if it exposes the expected getters. Generate calldata with the same checkout and
 compiler settings used for deployment. Its reference implementation exists only in the simulation
 and is never broadcast or included in the governance calls.

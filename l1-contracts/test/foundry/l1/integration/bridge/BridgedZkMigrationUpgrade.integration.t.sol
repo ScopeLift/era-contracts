@@ -331,9 +331,11 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
         vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
-        vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));
         _deployment.disableLogging();
         _deployment.run();
+
+        // Calldata generation gets its additional inputs after deployment.
+        vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));
         vm.setEnv(
             string.concat(_networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION"),
             vm.toString(address(_deployment.implementation()))

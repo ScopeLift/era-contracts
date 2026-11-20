@@ -4,29 +4,13 @@ pragma solidity 0.8.28;
 // solhint-disable no-console, reason-string, gas-custom-errors
 import {VmSafe} from "forge-std/Vm.sol";
 import {console2} from "forge-std/console2.sol";
-import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts-v4/token/ERC20/extensions/IERC20Metadata.sol";
-import {BridgedStandardERC20} from "contracts/bridge/BridgedStandardERC20.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {BridgeMigrationNetworkConfig} from "./BridgeMigrationNetworkConfig.sol";
 
 abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
     error BridgeMigrationScript__InvalidMinterRoleAdmin(address minterRoleAdmin, bytes32 requiredRole);
     error BridgeMigrationScript__WrongNetwork(uint256 expectedChainId, uint256 actualChainId);
-
-    struct DeploymentParams {
-        BridgedStandardERC20 bridgedZkToken;
-        UpgradeableBeacon beacon;
-        address expectedImplementation;
-        IL1ZkToken l1ZkToken;
-        address minterRoleAdmin;
-    }
-
-    struct DeploymentValidation {
-        bytes32 minterRole;
-        bytes32 minterAdminRole;
-        address beaconOwner;
-    }
 
     bytes32 internal constant BEACON_SLOT = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
 
@@ -38,19 +22,15 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
         isLogging = false;
     }
 
-    function _getDeploymentParams() internal view returns (DeploymentParams memory) {
-        NetworkConfig memory _config = _getNetworkConfig();
+    function _getValidatedNetworkConfig() internal view returns (NetworkConfig memory _config) {
+        _config = _getNetworkConfig();
         if (block.chainid != _config.chainId) {
             revert BridgeMigrationScript__WrongNetwork(_config.chainId, block.chainid);
         }
-        return
-            DeploymentParams({
-                bridgedZkToken: BridgedStandardERC20(_config.bridgedZkToken),
-                beacon: UpgradeableBeacon(_config.beacon),
-                expectedImplementation: _config.expectedImplementation,
-                l1ZkToken: IL1ZkToken(vm.envAddress(string.concat(_config.networkPrefix, "_L1_ZK_TOKEN"))),
-                minterRoleAdmin: vm.envAddress(string.concat(_config.networkPrefix, "_MINTER_ROLE_ADMIN"))
-            });
+    }
+
+    function _getL1ZkToken(string memory _networkPrefix) internal view returns (IL1ZkToken) {
+        return IL1ZkToken(vm.envAddress(string.concat(_networkPrefix, "_L1_ZK_TOKEN")));
     }
 
     function _validateTestOnlyExecution() internal view {
@@ -69,46 +49,17 @@ abstract contract BridgeMigrationScript is BridgeMigrationNetworkConfig {
         }
     }
 
-    function _logDeploymentParams(DeploymentParams memory _params, address _beaconOwner) internal view {
+    function _logTokenParams(address _bridgedZkToken, IL1ZkToken _l1ZkToken) internal view {
         _log(string.concat("Chain ID: ", vm.toString(block.chainid)));
-        _log(string.concat("Bridged ZK proxy: ", vm.toString(address(_params.bridgedZkToken))));
-        _log(string.concat("L1 ZK token: ", vm.toString(address(_params.l1ZkToken))));
-        _log(string.concat("Shared beacon: ", vm.toString(address(_params.beacon))));
-        _log(string.concat("Beacon owner: ", vm.toString(_beaconOwner)));
-        _log(string.concat("Expected current implementation: ", vm.toString(_params.expectedImplementation)));
+        _log(string.concat("Bridged ZK proxy: ", vm.toString(_bridgedZkToken)));
+        _log(string.concat("L1 ZK token: ", vm.toString(address(_l1ZkToken))));
     }
 
-    function _validateDeploymentParams(
-        DeploymentParams memory _params
-    ) internal view returns (DeploymentValidation memory _validation) {
-        if (address(_params.beacon).code.length == 0) {
-            revert("BridgeMigrationScript: the configured beacon has no code");
-        }
-        address _proxyBeacon = address(uint160(uint256(vm.load(address(_params.bridgedZkToken), BEACON_SLOT))));
-        if (_proxyBeacon != address(_params.beacon)) {
-            revert("BridgeMigrationScript: the bridged token does not use the configured beacon; review its proxy");
-        }
-        if (_params.beacon.implementation() != _params.expectedImplementation) {
-            revert(
-                "BridgeMigrationScript: the beacon implementation has changed; review the upgrade before proceeding"
-            );
-        }
-        _validation.beaconOwner = _params.beacon.owner();
-        if (_validation.beaconOwner == address(0)) {
-            revert("BridgeMigrationScript: the beacon has no owner and cannot be upgraded");
-        }
-        if (bytes(IERC20Metadata(address(_params.l1ZkToken)).name()).length == 0) {
+    function _validateL1ZkTokenInitialized(IL1ZkToken _l1ZkToken) internal view {
+        if (bytes(IERC20Metadata(address(_l1ZkToken)).name()).length == 0) {
             revert(
                 "BridgeMigrationScript: the L1 token is not initialized; initialize it before deploying the migration"
             );
-        }
-        _validation.minterRole = _params.l1ZkToken.MINTER_ROLE();
-        _validation.minterAdminRole = _params.l1ZkToken.getRoleAdmin(_validation.minterRole);
-        if (
-            _params.minterRoleAdmin == address(0) ||
-            !_params.l1ZkToken.hasRole(_validation.minterAdminRole, _params.minterRoleAdmin)
-        ) {
-            revert BridgeMigrationScript__InvalidMinterRoleAdmin(_params.minterRoleAdmin, _validation.minterAdminRole);
         }
     }
 }
