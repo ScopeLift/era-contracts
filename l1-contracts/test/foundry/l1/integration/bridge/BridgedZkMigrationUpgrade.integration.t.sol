@@ -8,6 +8,7 @@ import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Prox
 import {L1ZkTokenFixture} from "test/fixtures/L1ZkTokenFixture.sol";
 import {Strings} from "@openzeppelin/contracts-v4/utils/Strings.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
+import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationScript} from "deploy-scripts/bridge-migration/BridgeMigrationScript.sol";
@@ -107,6 +108,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _combinedSupply = system.bridgedToken.totalSupply() + system.governanceToken.totalSupply();
 
+        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
+        emit BridgedStandardErc20V2.BalanceMigrated(holder, _firstAmount);
         vm.prank(holder);
         system.bridgedToken.migrateBalance(_firstAmount);
 
@@ -114,6 +117,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         assertEq(system.governanceToken.balanceOf(holder), _firstAmount);
         assertEq(system.bridgedToken.totalSupply() + system.governanceToken.totalSupply(), _combinedSupply);
 
+        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
+        emit BridgedStandardErc20V2.BalanceMigrated(holder, HOLDER_BALANCE - _firstAmount);
         vm.prank(holder);
         system.bridgedToken.migrateBalance(HOLDER_BALANCE - _firstAmount);
 
@@ -163,6 +168,8 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         address _nativeTokenVault = system.bridgedToken.nativeTokenVault();
 
         // Exercise the token boundary used by the real vault; cross-chain message proofs are outside this suite.
+        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
+        emit IBridgedStandardToken.BridgeMint(holder, HOLDER_BALANCE);
         vm.prank(_nativeTokenVault);
         system.bridgedToken.bridgeMint(holder, HOLDER_BALANCE);
 
@@ -407,7 +414,10 @@ abstract contract BridgedZkMigrationUpgradeTest is Test, L1ZkTokenFixture {
         address _target = system.upgrade.beaconUpgradeTarget();
         bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
         // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
-        vm.prank(system.upgrade.beaconOwner());
+        address _beaconOwner = system.upgrade.beaconOwner();
+        vm.expectEmit(true, false, false, false, _target);
+        emit UpgradeableBeacon.Upgraded(address(system.implementation));
+        vm.prank(_beaconOwner);
         (bool _success, bytes memory _returnData) = _target.call(_calldata);
         if (!_success) {
             revert(
