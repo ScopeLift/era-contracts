@@ -49,6 +49,33 @@ uint256 constant MAINNET_CHAIN_ID = 1;
 // @dev The chainId of Ethereum Sepolia testnet
 uint256 constant SEPOLIA_CHAIN_ID = 11155111;
 
+/// @dev The ERC-1967 beacon slot: `bytes32(uint256(keccak256("eip1967.proxy.beacon")) - 1)`.
+bytes32 constant ERC1967_BEACON_SLOT = 0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50;
+
+/// @dev The bridged ZK token proxy on Ethereum Mainnet, upgraded by the bridged ZK migration.
+address constant MAINNET_BRIDGED_ZK_TOKEN = 0x66A5cFB2e9c529f14FE6364Ad1075dF3a649C0A5;
+
+/// @dev The beacon shared by the bridged token proxies on Ethereum Mainnet.
+address constant MAINNET_BRIDGED_TOKEN_BEACON = 0xb3618AbcbA795588C43eA602dD0Cd6E952A85a6A;
+
+/// @dev The implementation of `MAINNET_BRIDGED_TOKEN_BEACON` before the bridged ZK migration.
+address constant MAINNET_BRIDGED_TOKEN_PRE_MIGRATION_IMPLEMENTATION = 0xEA3c8d61A4B5476310975C13964a6Da6eF1dED49;
+
+/// @dev The Ethereum Mainnet block the bridged ZK migration fork tests run against.
+uint256 constant MAINNET_BRIDGED_ZK_MIGRATION_FORK_BLOCK = 26_280_000;
+
+/// @dev The bridged ZK token proxy on Ethereum Sepolia, upgraded by the bridged ZK migration.
+address constant SEPOLIA_BRIDGED_ZK_TOKEN = 0x2569600E58850a0AaD61F7Dd2569516C3d909521;
+
+/// @dev The beacon shared by the bridged token proxies on Ethereum Sepolia.
+address constant SEPOLIA_BRIDGED_TOKEN_BEACON = 0xdc02065eFB949dd1a05b999E20aC005FA45D38aF;
+
+/// @dev The implementation of `SEPOLIA_BRIDGED_TOKEN_BEACON` before the bridged ZK migration.
+address constant SEPOLIA_BRIDGED_TOKEN_PRE_MIGRATION_IMPLEMENTATION = 0x0C292f401c5dD61349FBd5729A5FDfDcd11D5648;
+
+/// @dev The Ethereum Sepolia block the bridged ZK migration fork tests run against.
+uint256 constant SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK = 12_005_100;
+
 /// @dev Timestamp - seconds since unix epoch. This value will be used on the mainnet.
 uint256 constant MAINNET_COMMIT_TIMESTAMP_NOT_OLDER = 3 days;
 

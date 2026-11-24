@@ -7,6 +7,7 @@ import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/Upgrade
 import {BridgeMigrationScript} from "./BridgeMigrationScript.sol";
 import {BridgedStandardErc20V2} from "contracts/bridge/BridgedStandardErc20V2.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
+import {ERC1967_BEACON_SLOT} from "contracts/common/Config.sol";
 
 abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationScript {
     struct UpgradeParams {
@@ -67,7 +68,7 @@ abstract contract GenerateBridgedZkMigrationUpgradeCalldata is BridgeMigrationSc
         if (address(_params.beacon).code.length == 0) {
             revert("BridgeMigrationScript: the configured beacon has no code");
         }
-        address _proxyBeacon = address(uint160(uint256(vm.load(_params.bridgedZkToken, BEACON_SLOT))));
+        address _proxyBeacon = address(uint160(uint256(vm.load(_params.bridgedZkToken, ERC1967_BEACON_SLOT))));
         if (_proxyBeacon != address(_params.beacon)) {
             revert("BridgeMigrationScript: the bridged token does not use the configured beacon; review its proxy");
         }

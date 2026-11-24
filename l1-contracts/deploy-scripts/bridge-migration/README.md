@@ -14,7 +14,8 @@ only governance tokens cannot bridge those balances back through the legacy brid
 
 [`BridgeMigrationMainnet.s.sol`](./BridgeMigrationMainnet.s.sol) and
 [`BridgeMigrationSepolia.s.sol`](./BridgeMigrationSepolia.s.sol) contain the deploy entrypoints and
-define the network parameters shared by deployment, calldata generation, and fork tests.
+define the network parameters shared by deployment, calldata generation, and fork tests. The addresses
+and fork blocks are constants in [`contracts/common/Config.sol`](../../contracts/common/Config.sol).
 
 | Network | Bridged ZK proxy                             | Shared beacon                                | Expected current implementation              |
 | ------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
