@@ -102,6 +102,9 @@ yarn test:bridge-migration-fork
 
 Export `MAINNET_RPC_URL` and `SEPOLIA_RPC_URL` before running this command. The normal
 `test:foundry` and `coverage:foundry` commands exclude this suite so they do not require these RPCs.
+CI runs the suite in the `test-bridge-migration-fork` job of `l1-contracts-ci.yaml`. For each
+network, the job uses the corresponding repository secret (`L1_RPC_URL_MAINNET` or
+`L1_RPC_URL_SEPOLIA`) when available and a public archive RPC otherwise.
 The equivalent direct invocation is
 `forge test --match-path '**/BridgedZkMigrationUpgrade.integration.t.sol' -vv`.
 
