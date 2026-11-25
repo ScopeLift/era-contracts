@@ -263,6 +263,50 @@ jobs:
       #   working-directory: ./l1-contracts
       #   run: forge test --match-test MeasureGas --gas-snapshot-check=true
 
+  test-bridge-migration-fork:
+    needs: [build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: yarn
+
+      - name: Install foundry-zksync
+        uses: ./.github/actions/install-zksync-foundry
+
+      - name: Install dependencies
+        run: yarn
+
+      - name: Restore artifacts cache
+        uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          key: artifacts-l1-${{ github.sha }}
+          path: |
+            da-contracts/cache-forge
+            da-contracts/out
+            l1-contracts/cache-forge
+            l1-contracts/out
+            l1-contracts/zkout
+            l2-contracts/cache-forge
+            l2-contracts/zkout
+            system-contracts/zkout
+
+      - name: Run bridge migration fork tests
+        working-directory: ./l1-contracts
+        env:
+          MAINNET_RPC_URL: ${{ secrets.L1_RPC_URL_MAINNET || 'https://eth.drpc.org' }}
+          SEPOLIA_RPC_URL: ${{ secrets.L1_RPC_URL_SEPOLIA || 'https://sepolia.gateway.tenderly.co' }}
+        run: yarn test:bridge-migration-fork
+
   # FIXME: uncomment once fixed.
   test-foundry-zksync:
     needs: [build]

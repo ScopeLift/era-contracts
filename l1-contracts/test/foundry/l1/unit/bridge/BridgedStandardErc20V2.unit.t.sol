@@ -16,13 +16,14 @@ import {Unauthorized} from "contracts/common/L1ContractErrors.sol";
 import {L1ZkTokenFixture} from "../../../../fixtures/L1ZkTokenFixture.sol";
 
 contract BridgedStandardErc20V2Test is Test, L1ZkTokenFixture {
-    // The etched L1ZkToken fixture caps supply at 21 billion tokens.
+    // The L1ZkToken fixture caps supply at 21 billion tokens.
     uint256 internal constant GOVERNANCE_TOKEN_MAX_SUPPLY = 21_000_000_000 ether;
 
     UpgradeableBeacon internal beacon;
     BridgedStandardErc20V2 internal token;
     BridgedStandardErc20V2 internal otherToken;
     IL1ZkToken internal governanceToken;
+    address internal governanceTokenImplementation;
 
     function setUp() public virtual {
         beacon = new UpgradeableBeacon(address(new BridgedStandardERC20()));
@@ -37,9 +38,7 @@ contract BridgedStandardErc20V2Test is Test, L1ZkTokenFixture {
         // Metadata decoding calls back into the proxy, so initialize after proxy construction.
         token.bridgeInitialize(bytes32(uint256(1)), address(0x5678), _data);
         otherToken.bridgeInitialize(bytes32(uint256(2)), address(0x6789), _data);
-        governanceToken = IL1ZkToken(makeAddr("L1ZkToken"));
-        vm.etch(address(governanceToken), vm.parseBytes(L1_ZK_TOKEN_RUNTIME));
-        governanceToken.initialize(address(this), address(this), 0);
+        (governanceToken, governanceTokenImplementation) = _deployL1ZkTokenFixture();
         governanceToken.grantRole(governanceToken.MINTER_ROLE(), address(token));
     }
 
@@ -193,7 +192,8 @@ contract Constructor is BridgedStandardErc20V2Test {
         _addressSeed = address(uint160(_bound(uint160(_addressSeed), 0x10000, type(uint160).max)));
         vm.assume(_addressSeed != address(vm));
         vm.assume(_addressSeed.code.length == 0);
-        vm.etch(_addressSeed, address(governanceToken).code);
+        // The proxy runtime would require initialized proxy storage at the fuzzed address.
+        vm.etch(_addressSeed, governanceTokenImplementation.code);
         return _addressSeed;
     }
 

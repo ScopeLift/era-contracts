@@ -32,6 +32,16 @@ And the following command for the fork tests.
 yarn l1 test:fork
 ```
 
+The bridged ZK migration upgrade has a separate Mainnet/Sepolia Foundry fork suite:
+
+```shell
+yarn l1 test:bridge-migration-fork
+```
+
+Set `MAINNET_RPC_URL` and `SEPOLIA_RPC_URL` first. This suite is excluded from the ordinary Foundry test
+and coverage commands. See the [migration deployment guide](deploy-scripts/bridge-migration/README.md) for
+its pinned blocks, temporary L1 token fixture, and upgrade execution scope.
+
 ### Security Testing and Linting
 
 Our CI/CD pipelines are equipped with multiple security tests and linting tools.
