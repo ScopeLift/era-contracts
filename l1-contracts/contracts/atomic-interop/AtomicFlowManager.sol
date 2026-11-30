@@ -161,8 +161,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         _checkFlowId(flow);
         _checkSettlementLayerIsL1(preimage.settlementLayerChainId);
 
-        (uint256[] memory chainIds, uint256[] memory values) = _finalityCommitments(flow.flowId, preimage);
-        uint256 m = chainIds.length;
+        (uint256[] memory chainIds, uint256[] memory values, uint256 m) = _finalityCommitments(flow.flowId, preimage);
         if (_finality.proofs.length != m) {
             revert ManagerProofCountMismatch(m, _finality.proofs.length);
         }
@@ -397,16 +396,16 @@ contract AtomicFlowManager is IAtomicFlowManager {
 
     /// @dev The commitments finality proves, in proof order (see {AtomicFinalityProof.proofs}): each leg's commit
     /// on its source for a source-only flow, or each distinct chain's participation, in order of first
-    /// appearance in `legChainIds` followed by `legDestinationChainIds`, for an accepted flow.
+    /// appearance in `legChainIds` followed by `legDestinationChainIds`, for an accepted flow. Only the first
+    /// `count` entries of `chainIds` and `values` are set.
     function _finalityCommitments(
         bytes32 _flowId,
         AtomicFlowPreimage calldata _preimage
-    ) internal pure returns (uint256[] memory chainIds, uint256[] memory values) {
+    ) internal pure returns (uint256[] memory chainIds, uint256[] memory values, uint256 count) {
         uint256 n = _preimage.legBundleHashes.length;
         uint256 m = n + _preimage.legDestinationChainIds.length;
         chainIds = new uint256[](m);
         values = new uint256[](m);
-        uint256 count = 0;
         for (uint256 i = 0; i < m; ++i) {
             uint256 legIndex = i < n ? i : i - n;
             uint256 chainId = i < n ? _preimage.legChainIds[i] : _preimage.legDestinationChainIds[legIndex];
@@ -416,10 +415,6 @@ contract AtomicFlowManager is IAtomicFlowManager {
             chainIds[count] = chainId;
             values[count] = _commitmentValue(_flowId, _preimage, legIndex, chainId);
             ++count;
-        }
-        assembly ("memory-safe") {
-            mstore(chainIds, count)
-            mstore(values, count)
         }
     }
 
