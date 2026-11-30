@@ -49,7 +49,8 @@ import {
     WITHDRAWAL_TEST_MAX_ZK_CHAINS,
     WITHDRAWAL_TEST_TOKEN_PROXY_HASH_PLACEHOLDER,
     WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
-    WITHDRAWAL_TEST_MAX_ZK_AMOUNT
+    WITHDRAWAL_TEST_MAX_ZK_AMOUNT,
+    WITHDRAWAL_TEST_MAX_NON_ZK_AMOUNT
 } from "test/foundry/TestConstants.sol";
 import {SystemContractsArgs} from "../l2-tests-abstract/Utils.sol";
 import {L2UtilsBase} from "../l2-tests-in-l1-context/L2UtilsBase.sol";
@@ -222,7 +223,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     }
 
     function testFuzz_EraNonZkTokensReturnToEraAfterBeingWithdrawnToEthereum(uint256 _amount) public {
-        _amount = _bound(_amount, 1, 1e12);
+        _amount = _bound(_amount, 1, WITHDRAWAL_TEST_MAX_NON_ZK_AMOUNT);
         _finalizeWithdrawal(_initiateEraWithdrawal(system.eraOther, ethereumRecipient, _amount));
 
         assertEq(system.eraOther.balanceOf(eraHolder), 0);
@@ -245,7 +246,7 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
     }
 
     function testFuzz_FirstTimeEraNonZkWithdrawalsDeployTokensThroughTheUpgradedBeacon(uint256 _amount) public {
-        _amount = _bound(_amount, 1, 1e12);
+        _amount = _bound(_amount, 1, WITHDRAWAL_TEST_MAX_NON_ZK_AMOUNT);
         bytes32 _assetId = DataEncoding.encodeNTVAssetId(ERA_CHAIN_ID, address(system.eraNewOther));
         address _expectedToken = system.l1Vault.calculateCreate2TokenAddress(ERA_CHAIN_ID, address(system.eraNewOther));
         if (system.l1Vault.tokenAddress(_assetId) != address(0) || _expectedToken.code.length != 0) {

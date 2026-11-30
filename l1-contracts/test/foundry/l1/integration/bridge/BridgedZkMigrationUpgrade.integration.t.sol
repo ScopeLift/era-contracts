@@ -9,6 +9,10 @@ import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelper
 import {EraZkWithdrawalV31ProofFixture} from "test/fixtures/EraZkWithdrawalV31ProofFixture.sol";
 import {SepoliaStageBridgeMigrationFixture as Stage} from "test/fixtures/SepoliaStageBridgeMigrationFixture.sol";
 import {
+    WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT,
+    WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH
+} from "test/foundry/TestConstants.sol";
+import {
     DeploySepoliaStageBridgeMigration,
     GenerateSepoliaStageBridgeMigrationCalldata,
     SepoliaStageBridgeMigrationConfig
@@ -328,8 +332,7 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         uint256 _legacyBalance = system.bridgedToken.balanceOf(holder);
         uint256 _legacySupply = system.bridgedToken.totalSupply();
         // The fifth withdrawal also exercises an index outside the old two-sibling proof.
-        uint256 _withdrawalCount = 5;
-        for (uint256 _index; _index < _withdrawalCount; _index += 1) {
+        for (uint256 _index; _index < WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT; _index += 1) {
             _fundLegacyHolderAndApproveSpender();
             assertTrue(
                 deployedBridge.nullifier.isWithdrawalFinalized(
@@ -339,8 +342,9 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
                 )
             );
         }
-        assertEq(system.bridgedToken.balanceOf(holder), _legacyBalance + _withdrawalCount * HOLDER_BALANCE);
-        assertEq(system.bridgedToken.totalSupply(), _legacySupply + _withdrawalCount * HOLDER_BALANCE);
+        uint256 _totalWithdrawn = WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT * HOLDER_BALANCE;
+        assertEq(system.bridgedToken.balanceOf(holder), _legacyBalance + _totalWithdrawn);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply + _totalWithdrawn);
     }
 
     function test_ARejectedGovernanceMintPreservesLegacyTokensUntilPermissionIsGranted() public {
@@ -677,7 +681,7 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
             l2BatchNumber: SYNTHETIC_WITHDRAWAL_BATCH_NUMBER,
             l2MessageIndex: _messageIndex,
             l2Sender: L2_ASSET_ROUTER_ADDR,
-            l2TxNumberInBatch: 1,
+            l2TxNumberInBatch: WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH,
             message: abi.encodePacked(
                 IAssetRouterShared.finalizeDeposit.selector,
                 deployedBridge.eraChainId,
