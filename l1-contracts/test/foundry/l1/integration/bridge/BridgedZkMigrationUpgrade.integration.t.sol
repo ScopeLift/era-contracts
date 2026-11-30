@@ -9,6 +9,8 @@ import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelper
 import {EraZkWithdrawalV31ProofFixture} from "test/fixtures/EraZkWithdrawalV31ProofFixture.sol";
 import {SepoliaStageBridgeMigrationFixture as Stage} from "test/fixtures/SepoliaStageBridgeMigrationFixture.sol";
 import {
+    MAINNET_RPC_URL_ENV_VAR,
+    SEPOLIA_RPC_URL_ENV_VAR,
     WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT,
     WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH
 } from "test/foundry/TestConstants.sol";
@@ -62,7 +64,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
         BridgedStandardErc20V2 implementation;
         GenerateBridgedZkMigrationUpgradeCalldata upgrade;
         address previousImplementation;
-        string networkPrefix;
+        string rpcUrlEnvVar;
     }
 
     SystemUnderTest internal system;
@@ -90,7 +92,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
         system = _fetchOrDeploySystem();
     }
 
-    function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
+    function _validateForkChainId(uint256 _expectedChainId, string memory _rpcUrlEnvVar) internal view {
         if (block.chainid != _expectedChainId) {
             revert(
                 string.concat(
@@ -99,8 +101,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
                     " but fork returned ",
                     vm.toString(block.chainid),
                     "; check ",
-                    _networkPrefix,
-                    "_RPC_URL"
+                    _rpcUrlEnvVar
                 )
             );
         }
@@ -109,7 +110,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
     function _validateForkDependency(
         address _dependency,
         string memory _name,
-        string memory _networkPrefix
+        string memory _rpcUrlEnvVar
     ) internal view {
         if (_dependency.code.length == 0) {
             revert(
@@ -120,8 +121,8 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
                     vm.toString(_dependency),
                     " on fork block ",
                     vm.toString(block.number),
-                    "; check the configured address, fork block, and archive RPC for ",
-                    _networkPrefix
+                    "; check the configured address, fork block, and archive RPC in ",
+                    _rpcUrlEnvVar
                 )
             );
         }
@@ -134,15 +135,14 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
     function _deployAndGenerateUpgradeCalldata(
         DeployBridgedZkMigration _deployment,
         GenerateBridgedZkMigrationUpgradeCalldata _upgrade,
-        BridgeMigrationNetworkConfig.NetworkConfig memory _config
+        BridgeMigrationNetworkConfig.NetworkConfig memory _config,
+        string memory _rpcUrlEnvVar
     ) internal returns (SystemUnderTest memory) {
-        address _bridgedToken = _config.bridgedZkToken;
-        address _beacon = _config.beacon;
         string memory _networkPrefix = _config.networkPrefix;
-        _validateForkDependency(_bridgedToken, "bridged ZK proxy", _networkPrefix);
-        _validateForkDependency(_beacon, "shared beacon", _networkPrefix);
+        _validateForkDependency(_config.bridgedZkToken, "bridged ZK proxy", _rpcUrlEnvVar);
+        _validateForkDependency(_config.beacon, "shared beacon", _rpcUrlEnvVar);
         (IL1ZkToken _governanceToken, ) = _deployL1ZkTokenFixture();
-        address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
+        address _previousImplementation = UpgradeableBeacon(_config.beacon).implementation();
         // Each fork suite owns different environment keys, so parallel network setup cannot race.
         vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
         _deployment.disableLogging();
@@ -171,13 +171,13 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
         }
         return
             SystemUnderTest({
-                bridgedToken: BridgedStandardErc20V2(_bridgedToken),
+                bridgedToken: BridgedStandardErc20V2(_config.bridgedZkToken),
                 governanceToken: _governanceToken,
-                beacon: UpgradeableBeacon(_beacon),
+                beacon: UpgradeableBeacon(_config.beacon),
                 implementation: _deployment.implementation(),
                 upgrade: _upgrade,
                 previousImplementation: _previousImplementation,
-                networkPrefix: _networkPrefix
+                rpcUrlEnvVar: _rpcUrlEnvVar
             });
     }
 
@@ -591,13 +591,13 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
     // Resolves and validates the deployed bridge connected to the existing ZK proxy.
     function _discoverDeployedBridge() internal view virtual returns (DeployedBridge memory _bridge) {
         _bridge.vault = L1NativeTokenVault(payable(system.bridgedToken.nativeTokenVault()));
-        _validateForkDependency(address(_bridge.vault), "native token vault", system.networkPrefix);
+        _validateForkDependency(address(_bridge.vault), "native token vault", system.rpcUrlEnvVar);
         _bridge.router = L1AssetRouter(address(_bridge.vault.ASSET_ROUTER()));
         _bridge.nullifier = L1Nullifier(payable(address(_bridge.vault.L1_NULLIFIER())));
-        _validateForkDependency(address(_bridge.router), "asset router", system.networkPrefix);
-        _validateForkDependency(address(_bridge.nullifier), "nullifier", system.networkPrefix);
+        _validateForkDependency(address(_bridge.router), "asset router", system.rpcUrlEnvVar);
+        _validateForkDependency(address(_bridge.nullifier), "nullifier", system.rpcUrlEnvVar);
         _bridge.bridgehub = _bridge.nullifier.BRIDGE_HUB();
-        _validateForkDependency(address(_bridge.bridgehub), "Bridgehub", system.networkPrefix);
+        _validateForkDependency(address(_bridge.bridgehub), "Bridgehub", system.rpcUrlEnvVar);
         _bridge.eraChainId = _withdrawalChainId(_bridge.router);
         _bridge.zkAssetId = DataEncoding.encodeNTVAssetId(_bridge.eraChainId, system.bridgedToken.originToken());
 
@@ -625,8 +625,8 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
 
         _bridge.messageRoot = IMessageVerification(address(_bridge.nullifier.MESSAGE_ROOT()));
         _bridge.tracker = L1AssetTracker(address(_bridge.vault.l1AssetTracker()));
-        _validateForkDependency(address(_bridge.messageRoot), "message root", system.networkPrefix);
-        _validateForkDependency(address(_bridge.tracker), "asset tracker", system.networkPrefix);
+        _validateForkDependency(address(_bridge.messageRoot), "message root", system.rpcUrlEnvVar);
+        _validateForkDependency(address(_bridge.tracker), "asset tracker", system.rpcUrlEnvVar);
         if (
             address(_bridge.tracker.NATIVE_TOKEN_VAULT()) != address(_bridge.vault) ||
             address(_bridge.tracker.MESSAGE_ROOT()) != address(_bridge.messageRoot)
@@ -991,7 +991,7 @@ contract BridgedZkMigrationUpgradeMainnetScript is
     function _setUpNetwork() internal override {
         vm.createSelectFork("mainnet", V31_REAL_PROOF_FORK_BLOCK);
         NetworkConfig memory _config = _getNetworkConfig();
-        _validateForkChainId(_config.chainId, _config.networkPrefix);
+        _validateForkChainId(_config.chainId, MAINNET_RPC_URL_ENV_VAR);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -999,7 +999,8 @@ contract BridgedZkMigrationUpgradeMainnetScript is
             _deployAndGenerateUpgradeCalldata(
                 new BridgeMigrationMainnet(),
                 new GenerateBridgedZkMigrationUpgradeCalldataMainnet(),
-                _getNetworkConfig()
+                _getNetworkConfig(),
+                MAINNET_RPC_URL_ENV_VAR
             );
     }
 }
@@ -1019,7 +1020,7 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationScriptTest,
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK);
         NetworkConfig memory _config = _getNetworkConfig();
-        _validateForkChainId(_config.chainId, _config.networkPrefix);
+        _validateForkChainId(_config.chainId, SEPOLIA_RPC_URL_ENV_VAR);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -1027,7 +1028,8 @@ contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationScriptTest,
             _deployAndGenerateUpgradeCalldata(
                 new BridgeMigrationSepolia(),
                 new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
-                _getNetworkConfig()
+                _getNetworkConfig(),
+                SEPOLIA_RPC_URL_ENV_VAR
             );
     }
 }
@@ -1054,7 +1056,7 @@ contract BridgedZkMigrationUpgradeSepoliaStageScript is
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", Stage.FORK_BLOCK);
-        _validateForkChainId(SEPOLIA_CHAIN_ID, "SEPOLIA");
+        _validateForkChainId(SEPOLIA_CHAIN_ID, SEPOLIA_RPC_URL_ENV_VAR);
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
@@ -1062,7 +1064,8 @@ contract BridgedZkMigrationUpgradeSepoliaStageScript is
             _deployAndGenerateUpgradeCalldata(
                 new DeploySepoliaStageBridgeMigration(),
                 new GenerateSepoliaStageBridgeMigrationCalldata(),
-                _getNetworkConfig()
+                _getNetworkConfig(),
+                SEPOLIA_RPC_URL_ENV_VAR
             );
     }
 }

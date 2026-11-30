@@ -15,3 +15,6 @@ uint256 constant WITHDRAWAL_TEST_MAX_NON_ZK_AMOUNT = 1e12;
 // Synthetic withdrawals on the bridge migration forks.
 uint256 constant WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT = 5;
 uint16 constant WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH = 1;
+
+string constant MAINNET_RPC_URL_ENV_VAR = "MAINNET_RPC_URL";
+string constant SEPOLIA_RPC_URL_ENV_VAR = "SEPOLIA_RPC_URL";
