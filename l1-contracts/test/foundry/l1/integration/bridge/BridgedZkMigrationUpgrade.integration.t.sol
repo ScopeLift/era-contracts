@@ -29,6 +29,7 @@ import {L2Message} from "contracts/common/Messaging.sol";
 import {
     L2_TO_L1_LOGS_MERKLE_TREE_DEPTH,
     SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK,
+    SEPOLIA_CHAIN_ID,
     SUPPORTED_PROOF_METADATA_VERSION
 } from "contracts/common/Config.sol";
 import {InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
@@ -1049,7 +1050,7 @@ contract BridgedZkMigrationUpgradeSepoliaStageScript is
 
     function _setUpNetwork() internal override {
         vm.createSelectFork("sepolia", Stage.FORK_BLOCK);
-        _validateForkChainId(Stage.SEPOLIA_CHAIN_ID, "SEPOLIA");
+        _validateForkChainId(SEPOLIA_CHAIN_ID, "SEPOLIA");
     }
 
     function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {

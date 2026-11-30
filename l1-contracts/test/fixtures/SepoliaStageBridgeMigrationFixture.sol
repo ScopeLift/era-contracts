@@ -3,7 +3,6 @@ pragma solidity 0.8.28;
 
 library SepoliaStageBridgeMigrationFixture {
     uint256 internal constant FORK_BLOCK = 12_171_000;
-    uint256 internal constant SEPOLIA_CHAIN_ID = 11_155_111;
     uint256 internal constant ERA_CHAIN_ID = 499;
     uint256 internal constant V31_UPGRADE_BATCH = 79_365;
     address internal constant BRIDGED_ZK_TOKEN = 0xF41D4478f1D6B8A096c0369B05c0B24AE00cc2DF;
