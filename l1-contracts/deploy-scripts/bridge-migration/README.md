@@ -144,10 +144,13 @@ network, the job uses the corresponding repository secret (`L1_RPC_URL_MAINNET` 
 The equivalent direct invocation is
 `forge test --match-path '**/BridgedZkMigrationUpgrade.integration.t.sol' -vv`.
 
-The suite forks each network at a pinned block, executes the real deployment and calldata generation
-concretes, and applies their calldata as the authorized token administrator and beacon owner. This
-verifies the upgrade payloads and token behavior; it does not simulate upstream protocol-governance
-approval or timelocks. Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
+The Mainnet and public Sepolia forks run the deployment and calldata-generation scripts with their
+production network configuration. The public Sepolia fork uses block `12,005,100` to verify that the
+scripts work with the public bridged ZK proxy and shared beacon. The governance simulation starts with
+the authorized token administrator and beacon owner applying the generated calldata. The test checks
+that the proxy receives the minter role and the beacon switches to the new implementation.
+
+Synthetic withdrawal checks discover the existing vault, router, and nullifier from the
 bridged-ZK proxy, require ZK to be registered with the active tracker, and finalize through those deployed
 contracts on Mainnet and Sepolia staging. The Mainnet script suite is pinned to block `26,422,474`, where the v31 tracker is
 active, ZK is registered, and the real withdrawal fixture below has an executed batch root but remains
@@ -177,8 +180,8 @@ Ethereum execution transaction, block hash, and RPC capture methods. Verify that
 is after the v31 marker, has an executed root, and remains unclaimed at its replacement fork pin.
 
 The Sepolia staging suite exercises the v31 bridge for Era chain `499` at Sepolia block `12,171,000`.
-It checks the deployment scripts, migration, withdrawal finalization, and tracker accounting using
-synthetic withdrawal proofs.
+It uses test-only script configurations for the staging proxy and beacon, and checks migration,
+withdrawal finalization, and tracker accounting using synthetic withdrawal proofs.
 
 To run just staging, export an archive-capable `SEPOLIA_RPC_URL` and run from `l1-contracts`:
 

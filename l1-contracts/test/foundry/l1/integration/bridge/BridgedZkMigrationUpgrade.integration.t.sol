@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {IAccessControl} from "@openzeppelin/contracts-v4/access/IAccessControl.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
@@ -25,7 +26,11 @@ import {IMessageVerification} from "contracts/common/interfaces/IMessageVerifica
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
 import {L2Message} from "contracts/common/Messaging.sol";
-import {L2_TO_L1_LOGS_MERKLE_TREE_DEPTH, SUPPORTED_PROOF_METADATA_VERSION} from "contracts/common/Config.sol";
+import {
+    L2_TO_L1_LOGS_MERKLE_TREE_DEPTH,
+    SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK,
+    SUPPORTED_PROOF_METADATA_VERSION
+} from "contracts/common/Config.sol";
 import {InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
 import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
@@ -35,16 +40,16 @@ import {
     BridgeMigrationMainnet,
     BridgeMigrationMainnetConfig
 } from "deploy-scripts/bridge-migration/BridgeMigrationMainnet.s.sol";
+import {
+    BridgeMigrationSepolia,
+    BridgeMigrationSepoliaConfig
+} from "deploy-scripts/bridge-migration/BridgeMigrationSepolia.s.sol";
 import {DeployBridgedZkMigration} from "deploy-scripts/bridge-migration/DeployBridgedZkMigration.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldata} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldata.s.sol";
 import {GenerateBridgedZkMigrationUpgradeCalldataMainnet} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataMainnet.s.sol";
+import {GenerateBridgedZkMigrationUpgradeCalldataSepolia} from "deploy-scripts/bridge-migration/GenerateBridgedZkMigrationUpgradeCalldataSepolia.s.sol";
 
-abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
-    // Thrown when a pinned fork no longer matches the expected bridge configuration.
-    error BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge(bytes32 dependency);
-    // Thrown when a withdrawal test cannot establish its starting state.
-    error BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
-
+abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
     struct SystemUnderTest {
         BridgedStandardErc20V2 bridgedToken;
         IL1ZkToken governanceToken;
@@ -54,6 +59,172 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         address previousImplementation;
         string networkPrefix;
     }
+
+    SystemUnderTest internal system;
+
+    function test_GeneratingUpgradeCalldataLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
+        assertEq(system.beacon.implementation(), system.previousImplementation);
+        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
+        assertEq(system.implementation.BRIDGED_ZK_TOKEN(), address(system.bridgedToken));
+        assertEq(address(system.implementation.L1_ZK_TOKEN()), address(system.governanceToken));
+        assertEq(system.upgrade.roleGrantTarget(), address(system.governanceToken));
+        assertEq(system.upgrade.beaconUpgradeTarget(), address(system.beacon));
+        assertEq(system.upgrade.beaconOwner(), system.beacon.owner());
+        assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
+    }
+
+    function test_GeneratingUpgradeCalldataRecordsAnAuthorizedMinterRoleAdmin() public view {
+        assertEq(system.upgrade.roleGrantSender(), address(this));
+        assertTrue(
+            system.governanceToken.hasRole(system.upgrade.roleGrantAdminRole(), system.upgrade.roleGrantSender())
+        );
+    }
+
+    function setUp() public virtual {
+        _setUpNetwork();
+        system = _fetchOrDeploySystem();
+    }
+
+    function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
+        if (block.chainid != _expectedChainId) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: expected chain ID ",
+                    vm.toString(_expectedChainId),
+                    " but fork returned ",
+                    vm.toString(block.chainid),
+                    "; check ",
+                    _networkPrefix,
+                    "_RPC_URL"
+                )
+            );
+        }
+    }
+
+    function _validateForkDependency(
+        address _dependency,
+        string memory _name,
+        string memory _networkPrefix
+    ) internal view {
+        if (_dependency.code.length == 0) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: ",
+                    _name,
+                    " has no code at ",
+                    vm.toString(_dependency),
+                    " on fork block ",
+                    vm.toString(block.number),
+                    "; check the configured address, fork block, and archive RPC for ",
+                    _networkPrefix
+                )
+            );
+        }
+    }
+
+    function _setUpNetwork() internal virtual;
+
+    function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
+
+    function _deployAndGenerateUpgradeCalldata(
+        DeployBridgedZkMigration _deployment,
+        GenerateBridgedZkMigrationUpgradeCalldata _upgrade,
+        BridgeMigrationNetworkConfig.NetworkConfig memory _config
+    ) internal returns (SystemUnderTest memory) {
+        address _bridgedToken = _config.bridgedZkToken;
+        address _beacon = _config.beacon;
+        string memory _networkPrefix = _config.networkPrefix;
+        _validateForkDependency(_bridgedToken, "bridged ZK proxy", _networkPrefix);
+        _validateForkDependency(_beacon, "shared beacon", _networkPrefix);
+        (IL1ZkToken _governanceToken, ) = _deployL1ZkTokenFixture();
+        address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
+        // Each fork suite owns different environment keys, so parallel network setup cannot race.
+        vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
+        _deployment.disableLogging();
+        (, , address _deployer) = vm.readCallers();
+        address _expectedImplementation = vm.computeCreateAddress(_deployer, vm.getNonce(_deployer));
+        _deployment.run();
+        assertEq(
+            address(_deployment.implementation()),
+            _expectedImplementation,
+            "CREATE must use the broadcast sender"
+        );
+
+        // Calldata generation gets its additional inputs after deployment.
+        vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));
+        vm.setEnv(
+            string.concat(_networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION"),
+            vm.toString(address(_deployment.implementation()))
+        );
+        _upgrade.disableLogging();
+        _upgrade.run();
+
+        if (!_governanceToken.hasRole(_upgrade.roleGrantAdminRole(), address(this))) {
+            revert(
+                "BridgedZkMigrationUpgradeTest: fixture admin cannot grant the minter role; review token initialization"
+            );
+        }
+        return
+            SystemUnderTest({
+                bridgedToken: BridgedStandardErc20V2(_bridgedToken),
+                governanceToken: _governanceToken,
+                beacon: UpgradeableBeacon(_beacon),
+                implementation: _deployment.implementation(),
+                upgrade: _upgrade,
+                previousImplementation: _previousImplementation,
+                networkPrefix: _networkPrefix
+            });
+    }
+
+    function _grantMintingPermissionThenUpgradeBeacon() internal {
+        _executeGeneratedMinterGrant();
+        _executeGeneratedBeaconUpgrade();
+    }
+
+    function _executeGeneratedMinterGrant() internal {
+        address _target = system.upgrade.roleGrantTarget();
+        bytes memory _calldata = system.upgrade.roleGrantCalldata();
+        address _admin = system.upgrade.roleGrantSender();
+        bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
+        vm.expectEmit(true, true, true, false, _target);
+        emit IAccessControl.RoleGranted(_minterRole, address(system.bridgedToken), _admin);
+        vm.prank(_admin);
+        (bool _success, bytes memory _returnData) = _target.call(_calldata);
+        if (!_success) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: generated minter grant failed: ",
+                    vm.toString(_returnData)
+                )
+            );
+        }
+    }
+
+    function _executeGeneratedBeaconUpgrade() internal {
+        address _target = system.upgrade.beaconUpgradeTarget();
+        bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
+        // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
+        address _beaconOwner = system.upgrade.beaconOwner();
+        vm.expectEmit(true, false, false, false, _target);
+        emit UpgradeableBeacon.Upgraded(address(system.implementation));
+        vm.prank(_beaconOwner);
+        (bool _success, bytes memory _returnData) = _target.call(_calldata);
+        if (!_success) {
+            revert(
+                string.concat(
+                    "BridgedZkMigrationUpgradeTest: generated beacon upgrade failed: ",
+                    vm.toString(_returnData)
+                )
+            );
+        }
+    }
+}
+
+abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest {
+    // Thrown when a pinned fork no longer matches the expected bridge configuration.
+    error BridgedZkMigrationUpgradeTest__UnexpectedDeployedBridge(bytes32 dependency);
+    // Thrown when a withdrawal test cannot establish its starting state.
+    error BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
 
     struct LegacyState {
         string name;
@@ -82,34 +253,14 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
     // Keep synthetic withdrawals beyond the executed batches at the fork pins and past the v31 upgrade markers.
     uint256 internal constant SYNTHETIC_WITHDRAWAL_BATCH_NUMBER = type(uint64).max;
 
-    SystemUnderTest internal system;
     DeployedBridge internal deployedBridge;
     address internal eraSender;
     address internal holder;
     address internal spender;
     uint256 internal nextWithdrawalMessageIndex;
 
-    function test_GeneratingUpgradeCalldataLeavesTheLiveBeaconAndMintingPermissionsUnchanged() public view {
-        assertEq(system.beacon.implementation(), system.previousImplementation);
-        assertFalse(system.governanceToken.hasRole(system.governanceToken.MINTER_ROLE(), address(system.bridgedToken)));
-        assertEq(system.implementation.BRIDGED_ZK_TOKEN(), address(system.bridgedToken));
-        assertEq(address(system.implementation.L1_ZK_TOKEN()), address(system.governanceToken));
-        assertEq(system.upgrade.roleGrantTarget(), address(system.governanceToken));
-        assertEq(system.upgrade.beaconUpgradeTarget(), address(system.beacon));
-        assertEq(system.upgrade.beaconOwner(), system.beacon.owner());
-        assertEq(system.upgrade.implementationCodeHash(), address(system.implementation).codehash);
-    }
-
-    function test_GeneratingUpgradeCalldataRecordsAnAuthorizedMinterRoleAdmin() public view {
-        assertEq(system.upgrade.roleGrantSender(), address(this));
-        assertTrue(
-            system.governanceToken.hasRole(system.upgrade.roleGrantAdminRole(), system.upgrade.roleGrantSender())
-        );
-    }
-
-    function setUp() public virtual {
-        _setUpNetwork();
-        system = _fetchOrDeploySystem();
+    function setUp() public virtual override {
+        super.setUp();
         deployedBridge = _discoverDeployedBridge();
         _validateRegisteredEraToken(
             deployedBridge,
@@ -503,43 +654,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         }
     }
 
-    function _validateForkChainId(uint256 _expectedChainId, string memory _networkPrefix) internal view {
-        if (block.chainid != _expectedChainId) {
-            revert(
-                string.concat(
-                    "BridgedZkMigrationUpgradeTest: expected chain ID ",
-                    vm.toString(_expectedChainId),
-                    " but fork returned ",
-                    vm.toString(block.chainid),
-                    "; check ",
-                    _networkPrefix,
-                    "_RPC_URL"
-                )
-            );
-        }
-    }
-
-    function _validateForkDependency(
-        address _dependency,
-        string memory _name,
-        string memory _networkPrefix
-    ) internal view {
-        if (_dependency.code.length == 0) {
-            revert(
-                string.concat(
-                    "BridgedZkMigrationUpgradeTest: ",
-                    _name,
-                    " has no code at ",
-                    vm.toString(_dependency),
-                    " on fork block ",
-                    vm.toString(block.number),
-                    "; check the configured address, fork block, and archive RPC for ",
-                    _networkPrefix
-                )
-            );
-        }
-    }
-
     // Finalizes through the real deployed nullifier, router, vault and token implementation.
     // The synthetic proof models direct L1 settlement. Only the MessageRoot inclusion query is mocked.
     function _finalizeEraWithdrawal(
@@ -615,60 +729,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
         return _router.ERA_CHAIN_ID();
     }
 
-    function _setUpNetwork() internal virtual;
-
-    function _fetchOrDeploySystem() internal virtual returns (SystemUnderTest memory);
-
-    function _deployAndGenerateUpgradeCalldata(
-        DeployBridgedZkMigration _deployment,
-        GenerateBridgedZkMigrationUpgradeCalldata _upgrade,
-        BridgeMigrationNetworkConfig.NetworkConfig memory _config
-    ) internal returns (SystemUnderTest memory) {
-        address _bridgedToken = _config.bridgedZkToken;
-        address _beacon = _config.beacon;
-        string memory _networkPrefix = _config.networkPrefix;
-        _validateForkDependency(_bridgedToken, "bridged ZK proxy", _networkPrefix);
-        _validateForkDependency(_beacon, "shared beacon", _networkPrefix);
-        (IL1ZkToken _governanceToken, ) = _deployL1ZkTokenFixture();
-        address _previousImplementation = UpgradeableBeacon(_beacon).implementation();
-        // Each fork suite owns different environment keys, so parallel network setup cannot race.
-        vm.setEnv(string.concat(_networkPrefix, "_L1_ZK_TOKEN"), vm.toString(address(_governanceToken)));
-        _deployment.disableLogging();
-        (, , address _deployer) = vm.readCallers();
-        address _expectedImplementation = vm.computeCreateAddress(_deployer, vm.getNonce(_deployer));
-        _deployment.run();
-        assertEq(
-            address(_deployment.implementation()),
-            _expectedImplementation,
-            "CREATE must use the broadcast sender"
-        );
-
-        // Calldata generation gets its additional inputs after deployment.
-        vm.setEnv(string.concat(_networkPrefix, "_MINTER_ROLE_ADMIN"), vm.toString(address(this)));
-        vm.setEnv(
-            string.concat(_networkPrefix, "_BRIDGE_MIGRATION_IMPLEMENTATION"),
-            vm.toString(address(_deployment.implementation()))
-        );
-        _upgrade.disableLogging();
-        _upgrade.run();
-
-        if (!_governanceToken.hasRole(_upgrade.roleGrantAdminRole(), address(this))) {
-            revert(
-                "BridgedZkMigrationUpgradeTest: fixture admin cannot grant the minter role; review token initialization"
-            );
-        }
-        return
-            SystemUnderTest({
-                bridgedToken: BridgedStandardErc20V2(_bridgedToken),
-                governanceToken: _governanceToken,
-                beacon: UpgradeableBeacon(_beacon),
-                implementation: _deployment.implementation(),
-                upgrade: _upgrade,
-                previousImplementation: _previousImplementation,
-                networkPrefix: _networkPrefix
-            });
-    }
-
     function _fundLegacyHolderAndApproveSpender() internal {
         // Fund through the production withdrawal path so supply and tracker accounting stay aligned.
         _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "");
@@ -684,45 +744,6 @@ abstract contract BridgedZkMigrationUpgradeTest is L1ZkTokenDeploymentHelpers {
             )
         );
         system.upgrade.run(BridgedStandardErc20V2(_implementation));
-    }
-
-    function _grantMintingPermissionThenUpgradeBeacon() internal {
-        _executeGeneratedMinterGrant();
-        _executeGeneratedBeaconUpgrade();
-    }
-
-    function _executeGeneratedMinterGrant() internal {
-        address _target = system.upgrade.roleGrantTarget();
-        bytes memory _calldata = system.upgrade.roleGrantCalldata();
-        vm.prank(system.upgrade.roleGrantSender());
-        (bool _success, bytes memory _returnData) = _target.call(_calldata);
-        if (!_success) {
-            revert(
-                string.concat(
-                    "BridgedZkMigrationUpgradeTest: generated minter grant failed: ",
-                    vm.toString(_returnData)
-                )
-            );
-        }
-    }
-
-    function _executeGeneratedBeaconUpgrade() internal {
-        address _target = system.upgrade.beaconUpgradeTarget();
-        bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
-        // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
-        address _beaconOwner = system.upgrade.beaconOwner();
-        vm.expectEmit(true, false, false, false, _target);
-        emit UpgradeableBeacon.Upgraded(address(system.implementation));
-        vm.prank(_beaconOwner);
-        (bool _success, bytes memory _returnData) = _target.call(_calldata);
-        if (!_success) {
-            revert(
-                string.concat(
-                    "BridgedZkMigrationUpgradeTest: generated beacon upgrade failed: ",
-                    vm.toString(_returnData)
-                )
-            );
-        }
     }
 
     function _deployAnotherProxyOnTheLiveBeacon() internal returns (BridgedStandardErc20V2) {
@@ -973,6 +994,34 @@ contract BridgedZkMigrationUpgradeMainnetScript is
             _deployAndGenerateUpgradeCalldata(
                 new BridgeMigrationMainnet(),
                 new GenerateBridgedZkMigrationUpgradeCalldataMainnet(),
+                _getNetworkConfig()
+            );
+    }
+}
+
+contract BridgedZkMigrationUpgradeSepoliaScript is BridgedZkMigrationScriptTest, BridgeMigrationSepoliaConfig {
+    function test_TheGeneratedCalldataGrantsMintingAndUpgradesThePublicBeacon() public {
+        _grantMintingPermissionThenUpgradeBeacon();
+
+        bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
+        assertEq(system.beacon.implementation(), address(system.implementation));
+        assertTrue(system.governanceToken.hasRole(_minterRole, address(system.bridgedToken)));
+        assertFalse(system.governanceToken.hasRole(_minterRole, address(system.implementation)));
+        assertEq(system.bridgedToken.BRIDGED_ZK_TOKEN(), address(system.bridgedToken));
+        assertEq(address(system.bridgedToken.L1_ZK_TOKEN()), address(system.governanceToken));
+    }
+
+    function _setUpNetwork() internal override {
+        vm.createSelectFork("sepolia", SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK);
+        NetworkConfig memory _config = _getNetworkConfig();
+        _validateForkChainId(_config.chainId, _config.networkPrefix);
+    }
+
+    function _fetchOrDeploySystem() internal override returns (SystemUnderTest memory) {
+        return
+            _deployAndGenerateUpgradeCalldata(
+                new BridgeMigrationSepolia(),
+                new GenerateBridgedZkMigrationUpgradeCalldataSepolia(),
                 _getNetworkConfig()
             );
     }
