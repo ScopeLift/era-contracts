@@ -11,6 +11,7 @@ import {L2AssetRouter} from "contracts/bridge/asset-router/L2AssetRouter.sol";
 import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {L2NativeTokenVault} from "contracts/bridge/ntv/L2NativeTokenVault.sol";
+import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandardToken.sol";
 import {IL1Nullifier, FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {L1Bridgehub} from "contracts/core/bridgehub/L1Bridgehub.sol";
@@ -143,6 +144,26 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         assertEq(system.l1Vault.tokenAddress(system.zkAssetId), address(system.bridgedZk));
         assertEq(system.l1Vault.assetId(address(system.bridgedZk)), system.zkAssetId);
         assertEq(system.l1Vault.originChainId(system.zkAssetId), ERA_CHAIN_ID);
+    }
+
+    function test_EraWithdrawalFinalizesAfterAnUnrelatedL2Message() public {
+        uint256 _previousBatch = system.messageRoot.currentChainBatchNumber(ERA_CHAIN_ID);
+        vm.chainId(ERA_CHAIN_ID);
+        vm.prank(eraHolder);
+        system.messenger.sendToL1("Unrelated application message");
+
+        FinalizeL1DepositParams memory _withdrawal = _initiateEraWithdrawal(system.eraZk, ethereumRecipient, ZK_AMOUNT);
+        assertEq(_withdrawal.l2BatchNumber, _previousBatch + 1);
+
+        vm.expectEmit(true, false, false, true, address(system.bridgedZk));
+        emit IBridgedStandardToken.BridgeMint(ethereumRecipient, ZK_AMOUNT);
+        _finalizeWithdrawal(_withdrawal);
+
+        assertTrue(
+            system.nullifier.isWithdrawalFinalized(ERA_CHAIN_ID, _withdrawal.l2BatchNumber, _withdrawal.l2MessageIndex)
+        );
+        assertEq(system.governanceToken.balanceOf(ethereumRecipient), ZK_AMOUNT);
+        _assertSettledZkAccounting(LEGACY_ZK_AMOUNT, ZK_AMOUNT, LEGACY_ZK_AMOUNT + ZK_AMOUNT, 0);
     }
 
     function testFuzz_PartialLegacyMigrationPreservesAccountingThroughLaterBridgeTransfers(
@@ -469,7 +490,8 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
         ) {
             revert EraEthereumWithdrawalsTest__InvalidTransport();
         }
-        uint256 _batchNumber = _messageIndex + 1;
+        vm.chainId(L1_CHAIN_ID);
+        uint256 _batchNumber = system.messageRoot.currentChainBatchNumber(ERA_CHAIN_ID) + 1;
         bytes32[] memory _proof = new bytes32[](2);
         _proof[0] = PROOF_METADATA;
         _proof[1] = PROOF_SIBLING;
@@ -482,7 +504,6 @@ abstract contract EraEthereumWithdrawalsTest is L1ZkTokenDeploymentHelpers {
             message: _message.data,
             merkleProof: _proof
         });
-        vm.chainId(L1_CHAIN_ID);
         bytes32 _leaf = MessageHashing.getLeafHashFromMessage(
             L2Message({txNumberInBatch: 0, sender: _message.sender, data: _message.data})
         );
