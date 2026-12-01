@@ -534,7 +534,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
                             deadline: _preimage.deadline,
                             settlementLayerChainId: _preimage.settlementLayerChainId,
                             legBundleHashes: _preimage.legBundleHashes,
-                            legChainIds: _preimage.legSourceChainIds
+                            legSourceChainIds: _preimage.legSourceChainIds
                         })
                     )
                 );

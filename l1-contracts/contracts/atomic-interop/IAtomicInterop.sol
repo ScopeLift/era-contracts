@@ -70,7 +70,7 @@ struct AtomicFlowPreimageV35 {
     uint64 deadline;
     uint256 settlementLayerChainId;
     bytes32[] legBundleHashes;
-    uint256[] legChainIds;
+    uint256[] legSourceChainIds;
 }
 
 /// @notice An atomic flow definition, consumed by the finalize and refund paths; the supplied
