@@ -5,7 +5,8 @@ Shared by pr_release_tag.py (the title check) and linear_review_queue.py (the Li
 import re
 
 INFRA = "infra"
-TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]\s", re.IGNORECASE)
+# No space needed after the tag: `[v35]feat: ...` is tagged [v35], not a title still to tag.
+TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]", re.IGNORECASE)
 # A release line's own branch (draft/v0.36.0, release/v0.33.0-atomic-interop) and the Era side lines (draft-v34-era-only).
 RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)")
 ERA_BRANCH = re.compile(r"^draft-v(\d+)-era")

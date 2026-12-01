@@ -5,7 +5,12 @@ The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` l
 
 - every EVM issue the PR is attached to, or that its branch name or title names (EVM-123), gets the label;
 - if there is none (and no issue of another team is attached either), a new EVM issue is created with the label,
-  the PR linked, and status "In Progress" for a draft or "Code review" otherwise, placed at the end of that status;
+  the PR linked, and status "In Progress" for a draft or "Code review" otherwise, placed at the end of that status.
+  Its id is derived from the PR's URL, so a run that races another, or retries after the PR link failed, finds that
+  issue instead of creating a second one;
+- a PR whose author can't push to the repo (a fork PR from outside the team) changes no existing issue: its title and
+  branch are the author's to write, and Linear's GitHub integration attaches a PR to the issues they name. Such a PR
+  gets an issue of its own, unless an attached EVM issue already has the label;
 - an EVM issue with no label of the "Area" group gets one, from the PR's title (conventional-commit type and scope)
   or else from the files it changes;
 - an EVM issue with no project gets the project of the PR's release tag (release_tag.py: the title's `[v36]`,
@@ -14,21 +19,25 @@ The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` l
   name. No tag, or no single match: no project, and the morning review-queue task picks one.
 An Area or a project that is already set is never changed.
 
-Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read a PR's files when its title doesn't decide its Area;
-LINEAR_RELEASE_PROJECTS optional):
+Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read the author's permission and, when the title doesn't decide
+the Area, the PR's files; LINEAR_RELEASE_PROJECTS optional):
     linear_review_queue.py [--dry-run] --event <event.json>     the PR of a pull_request_target event
     linear_review_queue.py [--dry-run] --open-prs <prs.json>    every PR in `gh pr list --json
                                                                 url,title,headRefName,baseRefName,isDraft,author`
 --dry-run only reads from Linear and GitHub and prints what it would change.
 """
+import functools
+import hashlib
 import json
 import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 
-from release_tag import derived_tag, title_tag
+from release_tag import conflict, derived_tag, title_tag
 
 API = "https://api.linear.app/graphql"
 TEAM_KEY = "EVM"
@@ -52,8 +61,9 @@ SCOPE_AREAS = [
     (r"deploy-scripts|scripts|deploy", "Scripts"),
     (r"bootloader|interop|atomic-interop|state-transition|l1|l2|bridge|l1-contracts|system-contracts", "Contracts"),
 ]
-# Area from the changed files, first match wins. Tests and generated files don't count unless nothing else changed.
-GENERATED = re.compile(r"(^|/)(test|selectors|zkstack-out)/|AllContractsHashes|^configs/")
+# Area from the changed files, first match wins. Tests don't count, and generated files only when nothing else changed.
+TESTS = re.compile(r"(^|/)tests?/")
+GENERATED = re.compile(r"(^|/)((zkstack-out|output)/|selectors$)|AllContractsHashes|^configs/")
 PATH_AREAS = [
     (r"^zkip-poc/", "Research"),
     (r"(^|/)verifiers?/|[Vv]erifier[^/]*\.sol$|^tools/", "Verifier"),
@@ -65,6 +75,12 @@ PATH_AREAS = [
     (r"^(docs|protocol-docs|audits|\.oss-scanner)/|\.md$", "Docs"),
 ]
 RELEASE_LIKE_BRANCH = re.compile(r"^(?:draft|release)[/-]")
+PR_URL = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/(\d+)")
+WRITE_PERMISSIONS = ("admin", "write")
+
+
+class LinearError(Exception):
+    pass
 
 
 def gql(_query, _variables=None):
@@ -77,26 +93,42 @@ def gql(_query, _variables=None):
         with urllib.request.urlopen(req, timeout=30) as r:
             out = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        sys.exit(f"Linear returned HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
+        raise LinearError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}")
     if out.get("errors"):
-        sys.exit("Linear: " + "; ".join(str(x.get("message")) for x in out["errors"])[:500])
+        raise LinearError("; ".join(str(x.get("message")) for x in out["errors"])[:500])
     return out["data"]
 
 
+def github(_path):
+    req = urllib.request.Request(
+        f"https://api.github.com/{_path}",
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read())
+
+
 def pr_files(_url):
-    owner, repo, number = re.match(r"https://github\.com/([^/]+)/([^/]+)/pull/(\d+)", _url).groups()
+    repo, number = PR_URL.match(_url).groups()
     files = []
     for page in range(1, MAX_FILE_PAGES + 1):
-        req = urllib.request.Request(
-            f"https://api.github.com/repos/{owner}/{repo}/pulls/{number}/files?per_page=100&page={page}",
-            headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
-        )
-        with urllib.request.urlopen(req, timeout=30) as r:
-            batch = [f["filename"] for f in json.loads(r.read())]
+        batch = [f["filename"] for f in github(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}")]
         files += batch
         if len(batch) < 100:
             break
     return files
+
+
+@functools.lru_cache(maxsize=None)
+def can_push(_repo, _login):
+    """Whether a GitHub user can push to the repo. Bots and deleted users aren't users: 404."""
+    try:
+        permission = github(f"repos/{_repo}/collaborators/{urllib.parse.quote(_login, safe='')}/permission")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return False
+        raise
+    return permission["permission"] in WRITE_PERMISSIONS
 
 
 def area(_pr):
@@ -113,19 +145,25 @@ def area(_pr):
             if re.fullmatch(rf"(?:{rx})", scope):
                 return name
     files = pr_files(_pr["url"])
-    source = [f for f in files if not GENERATED.search(f)]
-    for rx, name in PATH_AREAS:
-        if any(re.search(rx, f) for f in source):
-            return name
-    return "Test-only" if files else None
+    untested = [f for f in files if not TESTS.search(f)]
+    generated = [f for f in untested if GENERATED.search(f)]
+    for group in ([f for f in untested if f not in generated], generated):
+        for rx, name in PATH_AREAS:
+            if any(re.search(rx, f) for f in group):
+                return name
+    return "Test-only" if files and not untested else None
 
 
 def release(_pr):
-    """The release tag of a PR ("v36", "v34-era", "infra"): its title's, else what its branches say, else None."""
-    return title_tag(_pr["title"]) or derived_tag(_pr["branch"], _pr["base"])
+    """The release tag of a PR ("v36", "v34-era", "infra"): its title's, else what its branches say, else None. None
+    also when the title's contradicts the branches: the title check fails until the author fixes it, and a project set
+    meanwhile would stay."""
+    tag, derived = title_tag(_pr["title"]), derived_tag(_pr["branch"], _pr["base"])
+    return None if tag and conflict(tag, derived) else tag or derived
 
 
 ISSUE_FIELDS = "id identifier title team{key} project{name} labels{nodes{name parent{name}}} attachments{nodes{url}}"
+LINK_PR = "mutation($id:String!,$url:String!){attachmentLinkGitHubPR(issueId:$id,url:$url){success}}"
 
 
 def team():
@@ -168,19 +206,44 @@ def release_project(_tag, _team):
     return hits[0] if len(hits) == 1 else None
 
 
-def linked_issues(_pr):
-    """Issues attached to the PR, plus the EVM issues its branch name or title names."""
-    found = {}
+def attached_issues(_url):
     q = "query($url:String!){attachmentsForURL(url:$url){nodes{issue{%s}}}}" % ISSUE_FIELDS
-    for a in gql(q, {"url": _pr["url"]})["attachmentsForURL"]["nodes"]:
-        if a.get("issue"):
-            found[a["issue"]["identifier"]] = a["issue"]
+    return [a["issue"] for a in gql(q, {"url": _url})["attachmentsForURL"]["nodes"] if a.get("issue")]
+
+
+def linked_issues(_pr, _named):
+    """Issues attached to the PR, plus, if _named, the EVM issues its branch name or title names."""
+    found = {i["identifier"]: i for i in attached_issues(_pr["url"])}
+    if not _named:
+        return list(found.values())
     # The PR body is left out on purpose: it often mentions related tickets that aren't this PR's.
+    q = "query($team:String!,$n:Float!){issues(filter:{team:{key:{eq:$team}},number:{eq:$n}}){nodes{%s}}}" % (
+        ISSUE_FIELDS)
     for key in sorted({k.upper() for k in ISSUE_KEY.findall(f"{_pr['branch']} {_pr['title']}")} - set(found)):
-        issue = gql("query($id:String!){issue(id:$id){%s}}" % ISSUE_FIELDS, {"id": key})["issue"]
-        if issue:
-            found[key] = issue
+        for issue in gql(q, {"team": TEAM_KEY, "n": int(key.split("-")[1])})["issues"]["nodes"]:
+            found[issue["identifier"]] = issue
     return list(found.values())
+
+
+def pr_issue_id(_url):
+    """The id of the issue created for a PR: a UUID v4 made from its URL, so every run picks the same one."""
+    return str(uuid.UUID(bytes=hashlib.sha256(_url.encode()).digest()[:16], version=4))
+
+
+def created_issue(_id):
+    """The issue created for a PR, archived or deleted ones included, or None."""
+    q = "query($id:ID!){issues(filter:{id:{eq:$id}},includeArchived:true){nodes{id identifier url archivedAt}}}"
+    nodes = gql(q, {"id": _id})["issues"]["nodes"]
+    return nodes[0] if nodes else None
+
+
+def link_pr(_issue_id, _url):
+    try:
+        gql(LINK_PR, {"id": _issue_id, "url": _url})
+    except LinearError:
+        # A run racing this one linked it first.
+        if _issue_id not in [i["id"] for i in attached_issues(_url)]:
+            raise
 
 
 def end_of_state(_team, _state_id):
@@ -206,11 +269,20 @@ def add_label(_issue_id, _label_id):
 
 def queue(_pr, _team, _dry):
     print(f"PR {_pr['url']} ({'draft' if _pr['draft'] else 'ready'}, {_pr['branch']} -> {_pr['base']}): {_pr['title']}")
-    issues = linked_issues(_pr)
+    trusted = can_push(PR_URL.match(_pr["url"]).group(1), _pr["author"])
+    issues = linked_issues(_pr, trusted)
     ours = [i for i in issues if i["team"]["key"] == TEAM_KEY]
     others = [i["identifier"] for i in issues if i["team"]["key"] != TEAM_KEY]
     if others:
         print(f"  attached to issues of other teams, left alone: {', '.join(others)}")
+    if not trusted and ours:
+        # The attachments may come from the title or branch too (Linear's GitHub integration), so none is changed.
+        queued = [i["identifier"] for i in ours if LABEL in [l["name"] for l in i["labels"]["nodes"]]]
+        print(f"  @{_pr['author']} can't push to the repo: attached issues left alone: "
+              f"{', '.join(i['identifier'] for i in ours)}")
+        if queued:
+            return
+        ours = []
     pr_area, project = None, release_project(release(_pr), _team)
 
     for i in ours:
@@ -234,8 +306,7 @@ def queue(_pr, _team, _dry):
             elif kind == "area":
                 add_label(i["id"], _team["areas"][value])
             elif kind == "attach":
-                gql("mutation($id:String!,$url:String!){attachmentLinkGitHubPR(issueId:$id,url:$url){success}}",
-                    {"id": i["id"], "url": value})
+                link_pr(i["id"], value)
             elif kind == "project":
                 gql("mutation($id:String!,$p:String!){issueUpdate(id:$id,input:{projectId:$p}){success}}",
                     {"id": i["id"], "p": project["id"]})
@@ -243,29 +314,45 @@ def queue(_pr, _team, _dry):
     if ours or others:
         return
 
-    state = DRAFT_STATE if _pr["draft"] else READY_STATE
-    sort_order = end_of_state(_team, _team["states"][state])
-    pr_area = area(_pr)
-    labels = [_team["label"]] + ([_team["areas"][pr_area]] if pr_area in _team["areas"] else [])
-    print(f"  no issue yet: creating one in {TEAM_KEY}, status {state!r}, area {pr_area!r}, "
-          f"project {project and project['name']!r}, sortOrder {sort_order}")
+    issue_id = pr_issue_id(_pr["url"])
+    created = created_issue(issue_id)
+    if created and (created["archivedAt"] or created["id"] in [i["id"] for i in issues]):
+        print(f"  {created['identifier']}, created for it earlier, is archived, deleted or linked: left alone")
+        return
+    if created:
+        print(f"  {created['identifier']}, created for it earlier, isn't linked: linking it")
+    else:
+        state = DRAFT_STATE if _pr["draft"] else READY_STATE
+        sort_order = end_of_state(_team, _team["states"][state])
+        pr_area = area(_pr)
+        labels = [_team["label"]] + ([_team["areas"][pr_area]] if pr_area in _team["areas"] else [])
+        print(f"  no issue yet: creating one in {TEAM_KEY}, status {state!r}, area {pr_area!r}, "
+              f"project {project and project['name']!r}, sortOrder {sort_order}")
     if _dry:
         return
-    created = gql(
-        "mutation($input:IssueCreateInput!){issueCreate(input:$input){issue{id identifier url}}}",
-        {"input": {
-            "teamId": _team["id"],
-            "title": _pr["title"],
-            "labelIds": labels,
-            "stateId": _team["states"][state],
-            "sortOrder": sort_order,
-            "description": f"Review-queue ticket for {_pr['url']}, opened by @{_pr['author']} on GitHub.",
-            **({"projectId": project["id"]} if project else {}),
-        }},
-    )["issueCreate"]["issue"]
-    gql("mutation($id:String!,$url:String!){attachmentLinkGitHubPR(issueId:$id,url:$url){success}}",
-        {"id": created["id"], "url": _pr["url"]})
-    print(f"  created {created['identifier']}: {created['url']}")
+    if not created:
+        try:
+            created = gql(
+                "mutation($input:IssueCreateInput!){issueCreate(input:$input){issue{id identifier url}}}",
+                {"input": {
+                    "id": issue_id,
+                    "teamId": _team["id"],
+                    "title": _pr["title"],
+                    "labelIds": labels,
+                    "stateId": _team["states"][state],
+                    "sortOrder": sort_order,
+                    "preserveSortOrderOnCreate": True,
+                    "description": f"Review-queue ticket for {_pr['url']}, opened by @{_pr['author']} on GitHub.",
+                    **({"projectId": project["id"]} if project else {}),
+                }},
+            )["issueCreate"]["issue"]
+        except LinearError:
+            # A run racing this one created it first.
+            created = created_issue(issue_id)
+            if not created:
+                raise
+        print(f"  created {created['identifier']}: {created['url']}")
+    link_pr(created["id"], _pr["url"])
 
 
 def main(_argv):
@@ -283,8 +370,15 @@ def main(_argv):
         prs = [{"url": p["url"], "title": p["title"], "branch": p["headRefName"], "base": p["baseRefName"],
                 "draft": p["isDraft"], "author": p["author"]["login"]} for p in data]
     t = team()
+    failed = 0
     for pr in prs:
-        queue(pr, t, dry)
+        try:
+            queue(pr, t, dry)
+        except (LinearError, OSError) as e:
+            print(f"::error title=Linear review queue::{pr['url']}: {e}")
+            failed += 1
+    if failed:
+        sys.exit(f"{failed} of {len(prs)} PRs failed")
 
 
 if __name__ == "__main__":

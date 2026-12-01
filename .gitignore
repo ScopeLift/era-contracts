@@ -91,6 +91,8 @@ l1-contracts/zkout/*
 foundry-zksync/
 l1-contracts/foundry-zksync/
 
+__pycache__/
+
 # Local secrets (never commit)
 .env
 protocol-ops/target-linux/
