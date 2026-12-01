@@ -1,17 +1,17 @@
 {
   "l1Addresses": {
     "bridgehub": "0x98FEa538aB5B235f6a09e83D562C6F2A009D79B0",
-    "l1SharedBridge": "0x46A7A3705F1960FAF67E442e7A3521d1585af630",
-    "l1NullifierProxy": "0xaae518c0d6bBfE259204Ac663b2937BFfC125DaB",
-    "l1NativeTokenVault": "0xa1371914ce4835421BC4fceFE73cE6ebe0C80E9c",
+    "l1SharedBridge": "0x9EFD6671A8eD899bA574165E0126e38eac1B070B",
+    "l1NullifierProxy": "0x4ECC8056f898d50e82A35B7833a37A960C1A89B4",
+    "l1NativeTokenVault": "0x949507aFcadd41A1237BBC7446B9554BD328cf28",
     "governance": "0xa60F07cAaFA0aE451296c0ca5C261578A390105e",
     "transparentProxyAdmin": "0xf3c5AC89D38B86703aa71bBEf0523BF5BF9a8852",
-    "messageRoot": "0x512533Bded6B8c649c97884614272ddF12026194",
-    "ctmDeploymentTracker": "0xE91E931e12198Fad8089870Dd39ae26FAf7707A6",
+    "messageRoot": "0xEb1FdfEEb8b6C1268F2A02e28Ad8b646b23D82BF",
+    "ctmDeploymentTracker": "0x4C0f789960FEdc8c110988451ddD82D527681253",
     "chainRegistrationSender": "0x63a3959D5e7ccCC93A0EfADBD9E5ddC80468Ec45"
   },
   "ctmAddresses": {
-    "chainTypeManager": "0x0f69767e368cA59B95a6F87209B5Ef710dF17114",
+    "chainTypeManager": "0x7b7B3bAfB5d4880e64aAcAc8459eA19bD802E601",
     "chainAdmin": "0x16b5d0b1A5c64195453315C58671A6f847CE1aC2",
     "verifier": "0x8A782c669B4064B50E6f124F6029C6111dd46113",
     "rollupL1DAValidator": "0xb3b366482f8EE84c1D3De15A2C906099cf847dE5",
@@ -21,23 +21,23 @@
   "chainAddresses": [
     {
       "chainId": 10,
-      "diamondProxy": "0xA8A33A1cf1133C67B953939142b2A96c84Ec2fD7"
+      "diamondProxy": "0x2Fa5A99b7DC4E5AF0d44409a801DFF8008098b25"
     },
     {
       "chainId": 11,
-      "diamondProxy": "0x60F3DDE340F2b6a9764CE47B268306d0b18BbB90"
+      "diamondProxy": "0xf668C788075494D6628ccF97505cAc5b2601a6Af"
     },
     {
       "chainId": 12,
-      "diamondProxy": "0xB9C547FdAe66F81792aeF1E3110077Eb7780DAB6"
+      "diamondProxy": "0x74F4332e3e258f4bb4270151De61BBD9Ca0De7B2"
     },
     {
       "chainId": 13,
-      "diamondProxy": "0x9acc9dAf04723B65aB001fD7c1F65430F55D4575"
+      "diamondProxy": "0x279A8b08ca60736ABF4DdDB6B2fADd8D8947728D"
     },
     {
       "chainId": 14,
-      "diamondProxy": "0x1fAC5080F42F328c29d49FdeE26c0fD75e79A3dc"
+      "diamondProxy": "0x2BD03e0DD6a725b400bC5D218b5B1dB0f9082541"
     }
   ],
   "testTokens": {
