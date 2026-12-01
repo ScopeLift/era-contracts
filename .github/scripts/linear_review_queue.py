@@ -43,7 +43,7 @@ MAX_FILE_PAGES = 5
 ISSUE_KEY = re.compile(rf"\b{TEAM_KEY}-\d+\b", re.IGNORECASE)
 
 # Area from the title: `type(scope): ...`, after any leading ticket keys or `[v37]` tags.
-TITLE = re.compile(r"^(?:\s*(?:\[[^\]]*\]|[A-Z]+-\d+)\s*)*(\w+)(?:\(([^)]*)\))?!?:")
+TITLE = re.compile(r"^(?:\s*(?:\[[^\]]*\]|[A-Z]+-\d+))*\s*(\w+)(?:\(([^)]*)\))?!?:")
 TYPE_AREAS = {"ci": "CI", "docs": "Docs", "test": "Test-only"}
 SCOPE_AREAS = [
     (r"verifiers?|zisk|airbender", "Verifier"),
