@@ -3,7 +3,7 @@
 
 - No tag, and the head or base branch is a release branch: the title gets that tag (GH_TOKEN with pull-requests: write).
 - No tag, and the branches don't say (main, a feature branch): fail, asking for one.
-- A tag that contradicts the branches (an earlier release, or Era vs. ZKsync OS): fail.
+- A tag that contradicts the branches (an earlier release, Era vs. ZKsync OS, or [infra] into a release branch): fail.
 
 Usage: pr_release_tag.py [--dry-run] <event.json>   (--dry-run prints the new title instead of setting it)
 """
@@ -15,8 +15,8 @@ import urllib.request
 from release_tag import INFRA, conflict, derived_tag, title_tag
 
 HELP = (
-    "Start the PR title with the release it ships in: [v36], [v34-era], ..., or [infra] for work not tied to a "
-    f"release (CI, tooling, docs). For example: `[v36] feat(interop): ...` or `[{INFRA}] ci: ...`."
+    "Start the PR title with the release it ships in: [v36], [v34-era], ..., or [infra] for work into main that isn't "
+    f"tied to a release (CI, tooling, docs). For example: `[v36] feat(interop): ...` or `[{INFRA}] ci: ...`."
 )
 
 

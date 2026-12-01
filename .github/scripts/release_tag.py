@@ -1,4 +1,5 @@
-"""The release tag at the start of a PR title: `[v36]`, `[v34-era]`, or `[infra]` for work not tied to a release.
+"""The release tag at the start of a PR title: `[v36]`, `[v34-era]`, or `[infra]` for work into main that isn't tied to
+a release.
 
 Shared by pr_release_tag.py (the title check) and linear_review_queue.py (the Linear project choice).
 """
@@ -35,9 +36,12 @@ def derived_tag(_head, _base):
 
 def conflict(_tag, _derived):
     """Why a title tag contradicts the release its branches say, or None. A later release than the base is fine
-    (work stacked on the current release line for the next one); an earlier one, or the other flavour, is not."""
-    if not _derived or _tag == INFRA or _tag == _derived:
+    (work stacked on the current release line for the next one); an earlier one, the other flavour, or [infra] is not:
+    whatever goes into a release branch ships in that release."""
+    if not _derived or _tag == _derived:
         return None
+    if _tag == INFRA:
+        return f"the title says [{INFRA}], but the branches say [{_derived}]"
     t, d = re.fullmatch(r"v(\d+)(-era)?", _tag), re.fullmatch(r"v(\d+)(-era)?", _derived)
     if t.group(2) == d.group(2) and int(t.group(1)) > int(d.group(1)):
         return None
