@@ -221,7 +221,7 @@ function decodeAtomicBundleAttribute(attrs: string[]): { flowId: string; preimag
     deadline: Number(raw[1]),
     settlementLayerChainId: raw[2],
     legBundleHashes: raw[3] as string[],
-    legChainIds: raw[4] as BigNumber[],
+    legSourceChainIds: raw[4] as BigNumber[],
     legDestinationChainIds: raw[5] as BigNumber[],
   };
   return { flowId: computeFlowId(preimage), preimage };
@@ -458,7 +458,7 @@ export async function sendInteropBundle(options: SendBundleOptions): Promise<Int
     deadline: 0,
     settlementLayerChainId: 0,
     legBundleHashes: [],
-    legChainIds: [],
+    legSourceChainIds: [],
     legDestinationChainIds: [],
   };
   if (options.atomic === false) {

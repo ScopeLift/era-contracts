@@ -60,7 +60,7 @@ export function indexedLeafHash(leaf: IMTLeaf): string {
 }
 
 /**
- * Mirror of the Solidity `AtomicFlowPreimage` struct. `legBundleHashes` must be strictly ascending; `legChainIds`
+ * Mirror of the Solidity `AtomicFlowPreimage` struct. `legBundleHashes` must be strictly ascending; `legSourceChainIds`
  * holds the legs' source chains and `legDestinationChainIds` their destination chains, both aligned with
  * `legBundleHashes` ({protocol-docs/atomicity/acceptance.md#commitments}); `deadline` is a settlement-layer
  * timestamp.
@@ -70,7 +70,7 @@ export interface AtomicFlowPreimage {
   deadline: number;
   settlementLayerChainId: BigNumber | number | string;
   legBundleHashes: string[];
-  legChainIds: (BigNumber | number | string)[];
+  legSourceChainIds: (BigNumber | number | string)[];
   legDestinationChainIds: (BigNumber | number | string)[];
 }
 
@@ -96,7 +96,7 @@ export function buildFlowPreimage(
     deadline,
     settlementLayerChainId,
     legBundleHashes: sorted.map((l) => l.hash),
-    legChainIds: sorted.map((l) => l.source),
+    legSourceChainIds: sorted.map((l) => l.source),
     legDestinationChainIds: sorted.map((l) => l.dest),
   };
 }
@@ -113,17 +113,17 @@ export function computeFlowId(preimage: AtomicFlowPreimage): string {
 }
 
 /**
- * The flow's participating chains: the distinct `legChainIds` then `legDestinationChainIds`, in order of first
+ * The flow's participating chains: the distinct `legSourceChainIds` then `legDestinationChainIds`, in order of first
  * appearance (finality proof order).
  */
 export function participatingChains(preimage: AtomicFlowPreimage): string[] {
-  const chains = [...preimage.legChainIds, ...preimage.legDestinationChainIds];
+  const chains = [...preimage.legSourceChainIds, ...preimage.legDestinationChainIds];
   return [...new Set(chains.map((id) => BigNumber.from(id).toString()))];
 }
 
 /**
  * Encode an {AtomicFlowPreimage} as its Solidity tuple: (version, deadline, settlementLayerChainId, legBundleHashes,
- * legChainIds, legDestinationChainIds).
+ * legSourceChainIds, legDestinationChainIds).
  */
 export function flowPreimageTuple(preimage: AtomicFlowPreimage): unknown[] {
   return [
@@ -131,7 +131,7 @@ export function flowPreimageTuple(preimage: AtomicFlowPreimage): unknown[] {
     preimage.deadline,
     BigNumber.from(preimage.settlementLayerChainId),
     preimage.legBundleHashes,
-    preimage.legChainIds.map((c) => BigNumber.from(c)),
+    preimage.legSourceChainIds.map((c) => BigNumber.from(c)),
     preimage.legDestinationChainIds.map((c) => BigNumber.from(c)),
   ];
 }

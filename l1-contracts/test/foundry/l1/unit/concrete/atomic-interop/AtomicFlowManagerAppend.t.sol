@@ -21,7 +21,7 @@ import {
     ManagerFlowDeadlinePassed,
     ManagerFlowPreimageVersionMismatch,
     ManagerLegAlreadyRecorded,
-    ManagerLegChainIdsLengthMismatch,
+    ManagerLegSourceChainIdsLengthMismatch,
     ManagerLegChainNotAllowed,
     ManagerLegDestinationChainIdsLengthMismatch,
     ManagerLegFromChainToItself,
@@ -261,7 +261,10 @@ contract AtomicFlowManagerAppendTest is AtomicPredeployFixture {
             preimage.legBundleHashes[1],
             preimage.legBundleHashes[0]
         );
-        (preimage.legChainIds[0], preimage.legChainIds[1]) = (preimage.legChainIds[1], preimage.legChainIds[0]);
+        (preimage.legSourceChainIds[0], preimage.legSourceChainIds[1]) = (
+            preimage.legSourceChainIds[1],
+            preimage.legSourceChainIds[0]
+        );
         (preimage.legDestinationChainIds[0], preimage.legDestinationChainIds[1]) = (
             preimage.legDestinationChainIds[1],
             preimage.legDestinationChainIds[0]
@@ -286,30 +289,30 @@ contract AtomicFlowManagerAppendTest is AtomicPredeployFixture {
     }
 
     /// @notice A preimage must declare one source per leg; here the second leg has none.
-    function test_append_RevertWhen_LegChainIdsLengthMismatch() public {
+    function test_append_RevertWhen_LegSourceChainIdsLengthMismatch() public {
         bytes32 localLeg = keccak256("local leg");
         AtomicFlowPreimage memory preimage = _twoLegPreimage(localLeg, keccak256("remote leg"));
         uint256[] memory oneSource = new uint256[](1);
-        oneSource[0] = preimage.legChainIds[0];
-        preimage.legChainIds = oneSource;
+        oneSource[0] = preimage.legSourceChainIds[0];
+        preimage.legSourceChainIds = oneSource;
 
-        vm.expectRevert(abi.encodeWithSelector(ManagerLegChainIdsLengthMismatch.selector, 2, 1));
+        vm.expectRevert(abi.encodeWithSelector(ManagerLegSourceChainIdsLengthMismatch.selector, 2, 1));
         _appendAsInteropCenter(localLeg, preimage);
     }
 
     /// @notice A preimage must declare one source per leg; here it declares an extra one.
-    function test_append_RevertWhen_LegChainIdsLonger() public {
+    function test_append_RevertWhen_LegSourceChainIdsLonger() public {
         bytes32 localLeg = keccak256("local leg");
         AtomicFlowPreimage memory preimage = _twoLegPreimage(localLeg, keccak256("remote leg"));
         uint256[] memory threeSources = new uint256[](3);
         (threeSources[0], threeSources[1], threeSources[2]) = (
-            preimage.legChainIds[0],
-            preimage.legChainIds[1],
+            preimage.legSourceChainIds[0],
+            preimage.legSourceChainIds[1],
             OTHER_CHAIN_ID
         );
-        preimage.legChainIds = threeSources;
+        preimage.legSourceChainIds = threeSources;
 
-        vm.expectRevert(abi.encodeWithSelector(ManagerLegChainIdsLengthMismatch.selector, 2, 3));
+        vm.expectRevert(abi.encodeWithSelector(ManagerLegSourceChainIdsLengthMismatch.selector, 2, 3));
         _appendAsInteropCenter(localLeg, preimage);
     }
 
@@ -378,8 +381,8 @@ contract AtomicFlowManagerAppendTest is AtomicPredeployFixture {
     function test_append_RevertWhen_CoLegSourceChainNotAllowed() public {
         bytes32 localLeg = keccak256("local leg");
         AtomicFlowPreimage memory preimage = _twoLegPreimage(localLeg, keccak256("remote leg"));
-        uint256 remoteIdx = preimage.legChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
-        preimage.legChainIds[remoteIdx] = NOT_ALLOWED_CHAIN_ID;
+        uint256 remoteIdx = preimage.legSourceChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
+        preimage.legSourceChainIds[remoteIdx] = NOT_ALLOWED_CHAIN_ID;
 
         vm.expectRevert(abi.encodeWithSelector(ManagerLegChainNotAllowed.selector, NOT_ALLOWED_CHAIN_ID));
         _appendAsInteropCenter(localLeg, preimage);
@@ -389,7 +392,7 @@ contract AtomicFlowManagerAppendTest is AtomicPredeployFixture {
     function test_append_RevertWhen_CoLegDestinationChainNotAllowed() public {
         bytes32 localLeg = keccak256("local leg");
         AtomicFlowPreimage memory preimage = _twoLegPreimage(localLeg, keccak256("remote leg"));
-        uint256 remoteIdx = preimage.legChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
+        uint256 remoteIdx = preimage.legSourceChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
         preimage.legDestinationChainIds[remoteIdx] = NOT_ALLOWED_CHAIN_ID;
 
         vm.expectRevert(abi.encodeWithSelector(ManagerLegChainNotAllowed.selector, NOT_ALLOWED_CHAIN_ID));
@@ -431,8 +434,8 @@ contract AtomicFlowManagerAppendTest is AtomicPredeployFixture {
     function test_append_RevertWhen_CoLegSourceChainIsL1() public {
         bytes32 localLeg = keccak256("local leg");
         AtomicFlowPreimage memory preimage = _twoLegPreimage(localLeg, keccak256("remote leg"));
-        uint256 remoteIdx = preimage.legChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
-        preimage.legChainIds[remoteIdx] = L1_CHAIN_ID;
+        uint256 remoteIdx = preimage.legSourceChainIds[0] == OTHER_CHAIN_ID ? 0 : 1;
+        preimage.legSourceChainIds[remoteIdx] = L1_CHAIN_ID;
 
         vm.expectRevert(abi.encodeWithSelector(ManagerLegChainNotAllowed.selector, L1_CHAIN_ID));
         _appendAsInteropCenter(localLeg, preimage);

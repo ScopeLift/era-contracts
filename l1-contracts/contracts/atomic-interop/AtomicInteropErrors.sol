@@ -43,8 +43,6 @@ error ManagerFlowPreimageVersionMismatch(bytes1 expected, bytes1 actual);
 error ManagerL1ChainIdZero();
 // 0xb2e8cabb
 error ManagerLegAlreadyRecorded(bytes32 flowId, bytes32 bundleHash, LegState actual);
-// 0xe0ec98f5
-error ManagerLegChainIdsLengthMismatch(uint256 expected, uint256 actual);
 // 0xa8978a1f
 error ManagerLegChainNotAllowed(uint256 legChainId);
 // 0x0060a508
@@ -53,6 +51,8 @@ error ManagerLegDestinationChainIdsLengthMismatch(uint256 expected, uint256 actu
 error ManagerLegFromChainToItself(uint256 legIndex, uint256 chainId);
 // 0x83562707
 error ManagerLegNotRevertable(bytes32 flowId, bytes32 bundleHash, LegState actual);
+// 0xe1a77fd3
+error ManagerLegSourceChainIdsLengthMismatch(uint256 expected, uint256 actual);
 // 0x4dbe1536
 error ManagerMissingLegIndexOutOfRange(uint256 legs, uint256 missingLegIndex);
 // 0xd7522d7a

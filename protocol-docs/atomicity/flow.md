@@ -12,7 +12,7 @@ All defined in `atomic-interop/IAtomicInterop.sol` unless noted.
 
 | Type                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AtomicFlowPreimage`  | The hashed field set that defines a flow: `version` (a `bytes1` format tag), `deadline` (a settlement-layer timestamp), `settlementLayerChainId`, `legBundleHashes[]`, `legChainIds[]` (sources), `legDestinationChainIds[]` (destinations; empty in a source-only flow, whose `flowId` hashes only the other five fields as `AtomicFlowPreimageV35`).                                                                                  |
+| `AtomicFlowPreimage`  | The hashed field set that defines a flow: `version` (a `bytes1` format tag), `deadline` (a settlement-layer timestamp), `settlementLayerChainId`, `legBundleHashes[]`, `legSourceChainIds[]`, `legDestinationChainIds[]` (empty in a source-only flow, whose `flowId` hashes only the other five fields as `AtomicFlowPreimageV35`).                                                                                                    |
 | `AtomicFlow`          | `{ flowId, preimage }`. `flowId` is always recomputed from `preimage` and matched before use, so it is a convenience field, never a trust anchor.                                                                                                                                                                                                                                                                                       |
 | `ImtProof`            | One IMT proof against a source chain's commitment tree — used for both inclusion (finality) and non-inclusion (timeout). See below and proofs.md.                                                                                                                                                                                                                                                                                       |
 | `AtomicFinalityProof` | `{ flow, proofs[] }` — the flow definition plus one inclusion proof per commitment: per leg in a source-only flow, per participating chain in an accepted flow ([acceptance.md](./acceptance.md#commitments)), in that order. The whole thing a destination needs to execute.                                                                                                                                                           |
@@ -35,7 +35,7 @@ A source-only flow with legs unsent at the upgrade can only time out and refund.
 ### `legBundleHashes` vs the chain ids
 
 `legBundleHashes` is **strictly ascending** — it is the canonical, deduplicated set of legs, and its
-ordering is what makes `flowId` canonical (any permutation would hash differently). `legChainIds` and
+ordering is what makes `flowId` canonical (any permutation would hash differently). `legSourceChainIds` and
 `legDestinationChainIds` are **positional**: entry `i` is the source, respectively the destination, chain of leg
 `i`, aligned 1:1 with `legBundleHashes` (a source-only flow has no destinations, see
 {protocol-docs/atomicity/acceptance.md#commitments}). They may repeat and need not be sorted, so only their
@@ -183,4 +183,4 @@ because it never holds funds.
 fields for `0x01`; supported `version`, ascending leg
 hashes, aligned chain ids) cannot drift between the path that commits a leg and the path that later
 spends the proof. Any mismatch reverts (`ManagerFlowIdMismatch`, `ManagerFlowPreimageVersionMismatch`,
-`ManagerBundleHashesNotSorted`, `ManagerLegChainIdsLengthMismatch`, `ManagerLegDestinationChainIdsLengthMismatch`).
+`ManagerBundleHashesNotSorted`, `ManagerLegSourceChainIdsLengthMismatch`, `ManagerLegDestinationChainIdsLengthMismatch`).

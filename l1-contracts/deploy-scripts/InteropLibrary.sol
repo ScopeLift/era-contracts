@@ -165,7 +165,7 @@ library InteropLibrary {
                     deadline: type(uint64).max,
                     settlementLayerChainId: 0,
                     legBundleHashes: new bytes32[](0),
-                    legChainIds: new uint256[](0),
+                    legSourceChainIds: new uint256[](0),
                     legDestinationChainIds: new uint256[](0)
                 }),
                 uint256(0)

@@ -67,9 +67,9 @@ contract AtomicFlowManagerFinalizeTest is AtomicInteropProofBuilder {
         preimage.legBundleHashes = new bytes32[](2);
         preimage.legBundleHashes[0] = legFirst;
         preimage.legBundleHashes[1] = legSecond;
-        preimage.legChainIds = new uint256[](2);
-        preimage.legChainIds[0] = CHAIN_A;
-        preimage.legChainIds[1] = CHAIN_B;
+        preimage.legSourceChainIds = new uint256[](2);
+        preimage.legSourceChainIds[0] = CHAIN_A;
+        preimage.legSourceChainIds[1] = CHAIN_B;
         flowId = AtomicFlowFixtures.flowId(preimage);
 
         legFirstIndex = _insertCommit(AtomicFlowFixtures.commitValue(flowId, legFirst));

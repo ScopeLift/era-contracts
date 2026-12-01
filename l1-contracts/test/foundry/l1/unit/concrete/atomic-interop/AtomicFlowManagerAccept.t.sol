@@ -90,7 +90,7 @@ contract AtomicFlowManagerAcceptTest is AtomicInteropProofBuilder {
         uint256 sourceChainId;
         for (uint256 i = 0; i < _preimage.legBundleHashes.length; ++i) {
             if (_preimage.legBundleHashes[i] == _bundleHash) {
-                sourceChainId = _preimage.legChainIds[i];
+                sourceChainId = _preimage.legSourceChainIds[i];
             }
         }
         vm.prank(L2_INTEROP_HANDLER_ADDR);
@@ -444,7 +444,7 @@ contract AtomicFlowManagerAcceptTest is AtomicInteropProofBuilder {
     // ============ finality ============
 
     /// @dev Two legs `A -> C` and `B -> D`: four participating chains, each with its participation value in
-    /// the oracle tree. Returns the preimage and the four proofs in first-appearance order: `legChainIds`, then
+    /// the oracle tree. Returns the preimage and the four proofs in first-appearance order: `legSourceChainIds`, then
     /// `legDestinationChainIds`.
     function _twoLegAcceptedFlow(
         bool _withLastParticipation
@@ -553,7 +553,7 @@ contract AtomicFlowManagerAcceptTest is AtomicInteropProofBuilder {
         _requireFinalizedAsHandler(legFirst, finality);
     }
 
-    /// @notice Proofs follow each chain's first appearance in `legChainIds` then `legDestinationChainIds`, not
+    /// @notice Proofs follow each chain's first appearance in `legSourceChainIds` then `legDestinationChainIds`, not
     /// its positions: a fan-out `A -> C`, `A -> D` lists sources `[A, A]` and destinations `[C, D]`, and takes
     /// the proofs `[A, C, D]`.
     function test_requireFlowFinalized_FanOut_ProofsInFirstAppearanceOrder() public {

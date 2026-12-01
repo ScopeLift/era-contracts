@@ -26,7 +26,7 @@ off-chain service having stored them, and on a chain without such a service anyo
 
 ## Commitments
 
-For `n` legs, `legChainIds` holds the `n` source chains and `legDestinationChainIds` the `n` destination chains,
+For `n` legs, `legSourceChainIds` holds the `n` source chains and `legDestinationChainIds` the `n` destination chains,
 both aligned with `legBundleHashes`. The **participating chains** are their distinct entries, in order of first
 appearance, sources first. Each participating chain `c` inserts one value into its own IMT:
 

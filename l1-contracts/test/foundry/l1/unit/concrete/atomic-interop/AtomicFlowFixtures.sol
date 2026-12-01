@@ -46,7 +46,7 @@ library AtomicFlowFixtures {
                             deadline: _preimage.deadline,
                             settlementLayerChainId: _preimage.settlementLayerChainId,
                             legBundleHashes: _preimage.legBundleHashes,
-                            legChainIds: _preimage.legChainIds
+                            legChainIds: _preimage.legSourceChainIds
                         })
                     )
                 );
@@ -83,12 +83,12 @@ library AtomicFlowFixtures {
     /// break it.
     function nLegPreimage(
         bytes32[] memory _legBundleHashes,
-        uint256[] memory _legChainIds,
+        uint256[] memory _legSourceChainIds,
         uint256[] memory _legDestinationChainIds,
         uint64 _deadline,
         uint256 _settlementLayerChainId
     ) internal pure returns (AtomicFlowPreimage memory preimage) {
-        preimage = sourceOnlyPreimage(_legBundleHashes, _legChainIds, _deadline, _settlementLayerChainId);
+        preimage = sourceOnlyPreimage(_legBundleHashes, _legSourceChainIds, _deadline, _settlementLayerChainId);
         preimage.version = ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED;
         preimage.legDestinationChainIds = _legDestinationChainIds;
     }
@@ -97,7 +97,7 @@ library AtomicFlowFixtures {
     /// but finality and the timeout refund still do.
     function sourceOnlyPreimage(
         bytes32[] memory _legBundleHashes,
-        uint256[] memory _legChainIds,
+        uint256[] memory _legSourceChainIds,
         uint64 _deadline,
         uint256 _settlementLayerChainId
     ) internal pure returns (AtomicFlowPreimage memory preimage) {
@@ -105,7 +105,7 @@ library AtomicFlowFixtures {
         preimage.deadline = _deadline;
         preimage.settlementLayerChainId = _settlementLayerChainId;
         preimage.legBundleHashes = _legBundleHashes;
-        preimage.legChainIds = _legChainIds;
+        preimage.legSourceChainIds = _legSourceChainIds;
     }
 
     function noBundleAttributes() internal pure returns (BundleAttributes memory) {

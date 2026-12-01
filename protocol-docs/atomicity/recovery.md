@@ -16,7 +16,7 @@ chain's participation value against that chain's settled IMT roots.
 ![Source-only flow timeout path: absence proof against Chain B's settled IMT roots, refund on Chain A](./img/atomic_flow_recovery.png)
 
 1. **`authorizeRefund(flow, missingLegIndex, absence)`** — verifies one timeout absence proof for the
-   missing commitment (bound to the leg's source `legChainIds[missingLegIndex]`, or in an accepted flow also its
+   missing commitment (bound to the leg's source `legSourceChainIds[missingLegIndex]`, or in an accepted flow also its
    destination `legDestinationChainIds[missingLegIndex]`, which this chain must accept:
    {protocol-docs/interop-gating.md#receive-filter}; see [acceptance](./acceptance.md#commitments)), then flips **this chain's** `Committed` legs
    of the flow to `Revertable`, emitting `FlowRefundAuthorized` for each. Legs committed on other chains

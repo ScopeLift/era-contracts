@@ -641,7 +641,7 @@ describe("13 - IMT atomic swap A <-> B (bundle model)", function () {
     );
     const flowId = computeFlowId(flowPreimage);
     // The "missing" commitment is chain B's participation (proofs below are against B's IMT).
-    const missingIdx = flowPreimage.legChainIds.indexOf(chainB.chainId);
+    const missingIdx = flowPreimage.legSourceChainIds.indexOf(chainB.chainId);
     return { flowId, flowPreimage, missingIdx };
   }
 

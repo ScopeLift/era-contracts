@@ -766,7 +766,7 @@ abstract contract L2AtomicInteropSendRefundTestAbstract is L2InteropTestUtils, A
             destinationChainId
         );
         // Redeclare the co-leg's source as a chain id the (real) L2 Bridgehub never allowed as a peer.
-        preimage.legChainIds[remoteIndex] = phantomChainId;
+        preimage.legSourceChainIds[remoteIndex] = phantomChainId;
 
         uint256 balanceBefore = IERC20(l2Token).balanceOf(address(this));
         vm.expectRevert(abi.encodeWithSelector(ManagerLegChainNotAllowed.selector, phantomChainId));

@@ -44,7 +44,7 @@ machinery in {protocol-docs/message-root.md}.
 - `flowId = keccak256(abi.encode(preimage))` — binds the preimage `version`, all legs, each leg's source
   and destination chain, the deadline, and the settlement layer (a `0x01` flow has no destinations and hashes
   the other five fields). `legBundleHashes` is strictly ascending (a canonical, deduplicated order);
-  `legChainIds` and `legDestinationChainIds` are positional (aligned 1:1, may repeat); `deadline` is a
+  `legSourceChainIds` and `legDestinationChainIds` are positional (aligned 1:1, may repeat); `deadline` is a
   settlement-layer timestamp. See {protocol-docs/atomicity/flow.md#data-structures}.
 - `participationValue = uint256(keccak256(abi.encode(ATOMIC_PARTICIPATION_LEAF_TAG, flowId, chainId)))` — the
   IMT leaf value a chain inserts once it has committed every leg it sends in the flow and accepted every leg it
@@ -57,7 +57,7 @@ machinery in {protocol-docs/message-root.md}.
   leg's source chain the same way.
 
 The atomic-send parameters (the full `flowId` **preimage** — `version`, `deadline`,
-`settlementLayerChainId`, `legBundleHashes`, `legChainIds`, `legDestinationChainIds` — plus `lowNullifierIndex`)
+`settlementLayerChainId`, `legBundleHashes`, `legSourceChainIds`, `legDestinationChainIds` — plus `lowNullifierIndex`)
 travel out-of-band as the ERC-7786
 `atomicBundle((bytes1,uint64,uint256,bytes32[],uint256[],uint256[]),uint256)` bundle attribute — deliberately **not**
 part of the bundle, so `bundleHash` does not depend on the preimage (which would be circular: the

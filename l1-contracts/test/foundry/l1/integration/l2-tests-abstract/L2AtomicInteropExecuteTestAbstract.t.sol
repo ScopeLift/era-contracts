@@ -650,7 +650,7 @@ abstract contract L2AtomicInteropExecuteTestAbstract is L2InteropTestUtils, Atom
         InteropBundle memory bundle = abi.decode(ectxBundleBytes, (InteropBundle));
         bundle.sourceChainId = destinationChainId;
         (bytes memory forgedBundle, AtomicFlowPreimage memory preimage) = _flowForForgedBundle(bundle);
-        preimage.legChainIds[0] = destinationChainId;
+        preimage.legSourceChainIds[0] = destinationChainId;
         vm.chainId(destinationChainId);
         uint256 leavesBefore = L2InteropCommitmentTree(L2_INTEROP_COMMITMENT_TREE_ADDR).leafCount();
 

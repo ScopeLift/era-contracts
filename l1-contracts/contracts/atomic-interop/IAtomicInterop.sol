@@ -49,7 +49,7 @@ struct ImtProof {
 /// @param deadline The flow deadline (a settlement-layer timestamp).
 /// @param settlementLayerChainId The single settlement layer every leg must settle on.
 /// @param legBundleHashes All legs' bundle hashes, strictly ascending (canonical order + dedup).
-/// @param legChainIds Each leg's source chain, aligned with `legBundleHashes` (may repeat, need not be
+/// @param legSourceChainIds Each leg's source chain, aligned with `legBundleHashes` (may repeat, need not be
 /// ascending).
 /// @param legDestinationChainIds Each leg's destination chain, aligned with `legBundleHashes`. Empty for a
 /// source-only flow. See {protocol-docs/atomicity/acceptance.md}.
@@ -58,7 +58,7 @@ struct AtomicFlowPreimage {
     uint64 deadline;
     uint256 settlementLayerChainId;
     bytes32[] legBundleHashes;
-    uint256[] legChainIds;
+    uint256[] legSourceChainIds;
     uint256[] legDestinationChainIds;
 }
 
@@ -88,9 +88,9 @@ struct AtomicFlow {
 /// plus one IMT inclusion proof per commitment. Passed as one calldata reference to
 /// `L2InteropHandler.executeAtomicBundle` / `AtomicFlowManager.requireFlowFinalized`.
 /// @param flow The flow definition (see {AtomicFlow}).
-/// @param proofs Source-only flows: one inclusion proof per leg's commit value, in `legChainIds` order.
+/// @param proofs Source-only flows: one inclusion proof per leg's commit value, in `legSourceChainIds` order.
 /// Accepted flows: one inclusion proof per participating chain's participation value, in order of each
-/// chain's first appearance in `legChainIds` followed by `legDestinationChainIds`. See
+/// chain's first appearance in `legSourceChainIds` followed by `legDestinationChainIds`. See
 /// {protocol-docs/atomicity/acceptance.md#commitments}.
 struct AtomicFinalityProof {
     AtomicFlow flow;

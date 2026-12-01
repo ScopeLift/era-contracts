@@ -113,8 +113,8 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
         // Preimage content is irrelevant: the L1-destination check fires before preimage validation.
         bytes32[] memory legBundleHashes = new bytes32[](1);
         legBundleHashes[0] = keccak256("leg bundle hash");
-        uint256[] memory legChainIds = new uint256[](1);
-        legChainIds[0] = block.chainid;
+        uint256[] memory legSourceChainIds = new uint256[](1);
+        legSourceChainIds[0] = block.chainid;
         uint256[] memory legDestinationChainIds = new uint256[](1);
         legDestinationChainIds[0] = L1_CHAIN_ID;
         attrs[1] = abi.encodeCall(
@@ -125,7 +125,7 @@ abstract contract L2InteropCenterL1DestinationTestAbstract is L2InteropTestUtils
                     deadline: uint64(block.timestamp + 1 days),
                     settlementLayerChainId: L1_CHAIN_ID,
                     legBundleHashes: legBundleHashes,
-                    legChainIds: legChainIds,
+                    legSourceChainIds: legSourceChainIds,
                     legDestinationChainIds: legDestinationChainIds
                 }),
                 0

@@ -47,7 +47,7 @@ import {
     ManagerCommittedLegSourceChainMismatch,
     ManagerLegChainNotAllowed,
     ManagerTooManyLegs,
-    ManagerLegChainIdsLengthMismatch,
+    ManagerLegSourceChainIdsLengthMismatch,
     ManagerLegDestinationChainIdsLengthMismatch,
     ManagerLegFromChainToItself,
     ManagerMissingLegIndexOutOfRange,
@@ -115,8 +115,12 @@ contract AtomicFlowManager is IAtomicFlowManager {
         AtomicFlowPreimage calldata _flowPreimage
     ) external onlyInteropCenter {
         (bytes32 flowId, uint256 legIndex) = _checkLegStep(_flowPreimage, _bundleHash);
-        if (_flowPreimage.legChainIds[legIndex] != block.chainid) {
-            revert ManagerCommittedLegSourceChainMismatch(flowId, block.chainid, _flowPreimage.legChainIds[legIndex]);
+        if (_flowPreimage.legSourceChainIds[legIndex] != block.chainid) {
+            revert ManagerCommittedLegSourceChainMismatch(
+                flowId,
+                block.chainid,
+                _flowPreimage.legSourceChainIds[legIndex]
+            );
         }
         // A wrong declared destination could never accept the leg, so the flow would only time out.
         uint256 declaredDestinationChainId = _flowPreimage.legDestinationChainIds[legIndex];
@@ -142,8 +146,12 @@ contract AtomicFlowManager is IAtomicFlowManager {
             revert ManagerAcceptedLegDestinationChainMismatch(flowId, block.chainid, declaredDestinationChainId);
         }
         // A wrong declared source could never commit the leg, so the flow would only time out.
-        if (_flowPreimage.legChainIds[legIndex] != _sourceChainId) {
-            revert ManagerAcceptedLegSourceChainMismatch(flowId, _sourceChainId, _flowPreimage.legChainIds[legIndex]);
+        if (_flowPreimage.legSourceChainIds[legIndex] != _sourceChainId) {
+            revert ManagerAcceptedLegSourceChainMismatch(
+                flowId,
+                _sourceChainId,
+                _flowPreimage.legSourceChainIds[legIndex]
+            );
         }
 
         _setLegState(flowId, _bundleHash, LegState.Accepted);
@@ -210,7 +218,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         uint256 missingChainId = _absence.sourceChainId;
         bool isSourceOnly = preimage.version == ATOMIC_FLOW_PREIMAGE_VERSION_SOURCE_ONLY;
         if (
-            missingChainId != preimage.legChainIds[_missingLegIndex] &&
+            missingChainId != preimage.legSourceChainIds[_missingLegIndex] &&
             (isSourceOnly || missingChainId != preimage.legDestinationChainIds[_missingLegIndex])
         ) {
             revert ManagerAbsenceChainNotInLeg(_flow.flowId, _missingLegIndex, missingChainId);
@@ -334,7 +342,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         // This chain must be able to verify every chain's participation, to execute the flow and to refund it.
         uint256 n = _flowPreimage.legBundleHashes.length;
         for (uint256 i = 0; i < n; ++i) {
-            _checkLegChainAllowed(_flowPreimage.legChainIds[i]);
+            _checkLegChainAllowed(_flowPreimage.legSourceChainIds[i]);
             _checkLegChainAllowed(_flowPreimage.legDestinationChainIds[i]);
         }
 
@@ -396,7 +404,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
 
     /// @dev The commitments finality proves, in proof order (see {AtomicFinalityProof.proofs}): each leg's commit
     /// on its source for a source-only flow, or each distinct chain's participation, in order of first
-    /// appearance in `legChainIds` followed by `legDestinationChainIds`, for an accepted flow. Only the first
+    /// appearance in `legSourceChainIds` followed by `legDestinationChainIds`, for an accepted flow. Only the first
     /// `count` entries of `chainIds` and `values` are set.
     function _finalityCommitments(
         bytes32 _flowId,
@@ -408,7 +416,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         values = new uint256[](m);
         for (uint256 i = 0; i < m; ++i) {
             uint256 legIndex = i < n ? i : i - n;
-            uint256 chainId = i < n ? _preimage.legChainIds[i] : _preimage.legDestinationChainIds[legIndex];
+            uint256 chainId = i < n ? _preimage.legSourceChainIds[i] : _preimage.legDestinationChainIds[legIndex];
             if (_preimage.version == ATOMIC_FLOW_PREIMAGE_VERSION_ACCEPTED && _isListed(chainIds, count, chainId)) {
                 continue;
             }
@@ -438,7 +446,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
         uint256 n = _flowPreimage.legBundleHashes.length;
         for (uint256 i = 0; i < n; ++i) {
             LegState state = _state[_flowId][_flowPreimage.legBundleHashes[i]];
-            if (_flowPreimage.legChainIds[i] == block.chainid && state == LegState.Unset) {
+            if (_flowPreimage.legSourceChainIds[i] == block.chainid && state == LegState.Unset) {
                 return;
             }
             if (_flowPreimage.legDestinationChainIds[i] == block.chainid && state != LegState.Accepted) {
@@ -503,8 +511,8 @@ contract AtomicFlowManager is IAtomicFlowManager {
                 revert ManagerBundleHashesNotSorted();
             }
         }
-        if (_preimage.legChainIds.length != n) {
-            revert ManagerLegChainIdsLengthMismatch(n, _preimage.legChainIds.length);
+        if (_preimage.legSourceChainIds.length != n) {
+            revert ManagerLegSourceChainIdsLengthMismatch(n, _preimage.legSourceChainIds.length);
         }
         uint256 destinations = isSourceOnly ? 0 : n;
         if (_preimage.legDestinationChainIds.length != destinations) {
@@ -513,8 +521,8 @@ contract AtomicFlowManager is IAtomicFlowManager {
         // Such a leg could never be sent, and `acceptAtomicBundle` does not authenticate the bundle's source:
         // refusing it here keeps a chain from accepting a forged bundle under a leg it declares as its own.
         for (uint256 i = 0; i < destinations; ++i) {
-            if (_preimage.legChainIds[i] == _preimage.legDestinationChainIds[i]) {
-                revert ManagerLegFromChainToItself(i, _preimage.legChainIds[i]);
+            if (_preimage.legSourceChainIds[i] == _preimage.legDestinationChainIds[i]) {
+                revert ManagerLegFromChainToItself(i, _preimage.legSourceChainIds[i]);
             }
         }
         if (isSourceOnly) {
@@ -526,7 +534,7 @@ contract AtomicFlowManager is IAtomicFlowManager {
                             deadline: _preimage.deadline,
                             settlementLayerChainId: _preimage.settlementLayerChainId,
                             legBundleHashes: _preimage.legBundleHashes,
-                            legChainIds: _preimage.legChainIds
+                            legChainIds: _preimage.legSourceChainIds
                         })
                     )
                 );
