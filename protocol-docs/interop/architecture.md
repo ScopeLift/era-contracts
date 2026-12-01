@@ -7,10 +7,15 @@ arguments remain in {protocol-docs/atomicity/README.md}.
 
 ## System map
 
-![L2 -> L2 bundle flow: send, settle on L1, import root, relay and execute](./img/interop_bundle_flow.png)
+New L2 -> L2 sends use [accepted flows](../atomicity/acceptance.md) (`0x02`). The destination accepts
+each incoming bundle, and each participating chain inserts one IMT value after committing all its
+outgoing legs and accepting all its incoming legs. Execution requires an in-time proof for every
+participating chain.
 
-The call sequence for one L2 -> L2 bundle leg, including an optional token transfer. Settlement
-and dependency-root import separate source-chain commitment from destination execution.
+The diagram shows the pre-v36 source-only flow (`0x01`), which remains supported for finality and
+refunds of bundles sent before the upgrade.
+
+![Pre-v36 source-only L2 -> L2 flow: send, settle on L1, import root, relay and execute](./img/interop_bundle_flow.png)
 
 | Component                 | Layer | Responsibility                                                                 |
 | ------------------------- | ----- | ------------------------------------------------------------------------------ |
