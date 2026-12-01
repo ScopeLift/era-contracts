@@ -8,8 +8,9 @@ import re
 INFRA = "infra"
 # No space needed after the tag: `[v35]feat: ...` is tagged [v35], not a title still to tag.
 TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]", re.IGNORECASE)
-# A release line's own branch (draft/v0.36.0, release/v0.33.0-atomic-interop) and the Era side lines (draft-v34-era-only).
-RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)")
+# A release line's own branch (draft/v0.36.0, release/v0.33.0-atomic-interop, the Era line's draft/v0.35.0-era) and the
+# older Era side lines (draft-v34-era-only).
+RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)[\d.]*(-era\b)?")
 ERA_BRANCH = re.compile(r"^draft-v(\d+)-era")
 
 
@@ -23,7 +24,7 @@ def branch_tag(_branch):
     """The release a branch belongs to, as a tag, or None for main and feature branches."""
     m = RELEASE_BRANCH.match(_branch)
     if m:
-        return f"v{m.group(1)}"
+        return f"v{m.group(1)}{m.group(2) or ''}"
     m = ERA_BRANCH.match(_branch)
     return m and f"v{m.group(1)}-era"
 
