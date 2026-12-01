@@ -302,9 +302,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
         _requireExecutable(_bundleHash, _status);
     }
 
-    /// @notice Shared pre-gate validation for the derived `verifyBundle`: destination-context check plus a
-    /// fresh-bundle (`Unreceived`) requirement. The handler then runs its typed proof gate and marks the
-    /// bundle `Verified`.
+    /// @notice Shared destination-context and fresh-bundle (`Unreceived`) checks for verification and acceptance.
     /// @param _proofSourceChainId See {_validateExecutable}.
     function _validateVerifiable(
         bytes32 _bundleHash,
@@ -366,10 +364,7 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
                 }
             }
             InteropCall memory interopCall = _interopBundle.calls[i];
-            require(interopCall.version == INTEROP_CALL_VERSION, InvalidInteropCallVersion());
-            // `shadowAccount` is a reserved field this release does not support; reject `true` so a future
-            // shadow-account call fails fast here instead of being silently executed as a non-shadow call.
-            require(!interopCall.shadowAccount, ShadowAccountNotSupported());
+            _validateCallHeader(interopCall);
 
             _handleCallValue(interopCall.value, _sourceChainId);
 
@@ -383,6 +378,13 @@ abstract contract InteropHandlerBase is IInteropHandlerBase, IERC7786Recipient, 
             }); // attributes are not supported yet
             require(selector == IERC7786Recipient.receiveMessage.selector, InvalidSelector(selector));
         }
+    }
+
+    /// @notice Checks whether this release supports the call's version and header.
+    function _validateCallHeader(InteropCall memory _interopCall) internal pure {
+        require(_interopCall.version == INTEROP_CALL_VERSION, InvalidInteropCallVersion());
+        // A future shadow-account call must not be silently executed as a non-shadow call.
+        require(!_interopCall.shadowAccount, ShadowAccountNotSupported());
     }
 
     /// @notice Validates that a bundle is being executed/verified in the correct destination context.
