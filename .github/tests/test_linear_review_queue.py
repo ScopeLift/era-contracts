@@ -66,7 +66,7 @@ class FakeLinear:
     def view(self, _issue):
         """An issue as ISSUE_FIELDS selects it."""
         return {
-            "id": _issue["id"], "identifier": _issue["identifier"], "title": "t", "team": {"key": _issue["team"]},
+            "id": _issue["id"], "identifier": _issue["identifier"], "team": {"key": _issue["team"]},
             "project": _issue["project"] and {"name": _issue["project"]},
             "labels": {"nodes": [{"name": LABELS[l][0], "parent": LABELS[l][1] and {"name": LABELS[l][1]}}
                                  for l in _issue["labels"]]},
@@ -95,7 +95,8 @@ class FakeLinear:
             return {name: {"nodes": [{"id": hit["id"], "identifier": hit["identifier"], "url": "u",
                                       "archivedAt": hit["archivedAt"]}] if hit else []}}
         if name == "issues":  # end_of_state
-            nodes = [{"sortOrder": i["sortOrder"]} for i in live if v["label"] in i["labels"] and i["state"] == v["state"]]
+            nodes = [{"sortOrder": i["sortOrder"]} for i in live
+                     if v["label"] in i["labels"] and i["state"] == v["state"]]
             return {name: {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}
         if name == "issueCreate":
             if self.before_create:
@@ -165,8 +166,8 @@ class QueueTest(unittest.TestCase):
             lrq.queue(_pr, TEAM, _dry)
         return out.getvalue()
 
-    def created(self):
-        return self.linear.issues.get(lrq.pr_issue_id(PR_URL))
+    def created(self, _url=PR_URL):
+        return self.linear.issues.get(lrq.pr_issue_id(_url, TEAM))
 
 
 class NamedIssues(QueueTest):
@@ -201,6 +202,8 @@ class NamedIssues(QueueTest):
         self.linear.add("EVM-5")
         out = self.queue(pr("[v36] EVM-5 fix(l1): x"), _dry=True)
         self.assertIn("EVM-5: label", out)
+        out = self.queue(pr("[v36] fix(l1): x", _url=f"{PR_URL}0"), _dry=True)
+        self.assertIn("no issue yet: creating one", out)
         self.assertEqual(self.linear.mutations, [])
 
 
@@ -233,17 +236,24 @@ class OutsideAuthors(QueueTest):
         self.queue(pr("[v36] EVM-5 fix(l1): x", _author="admin"))
         self.assertIn("lbl-queue", self.linear.by_identifier("EVM-5")["labels"])
 
-    def test_naming_a_queued_ticket_is_not_enough(self):
-        # Only attachments count: naming someone else's queued ticket mustn't keep the PR out of the queue.
-        self.linear.add("EVM-6", ["lbl-queue"])
-        self.queue(pr("[v36] EVM-6 fix(l1): x", _author="outsider"))
-        self.assertEqual(self.created()["attachments"], [PR_URL])
-        self.assertEqual(self.linear.by_identifier("EVM-6")["attachments"], [])
-
-    def test_already_queued_ticket_is_enough(self):
+    def test_queued_ticket_it_names_does_not_keep_it_out_of_the_queue(self):
+        # EVM-6 may be someone else's, or done: the PR still gets a ticket of its own.
         self.linear.add("EVM-6", ["lbl-queue"], _attached=[PR_URL])
-        self.queue(pr(_author="outsider"))
-        self.assertEqual(self.linear.mutations, [])
+        self.queue(pr("[v36] EVM-6 fix(l1): x", _author="outsider"))
+        self.assertEqual(self.linear.by_identifier("EVM-6")["labels"], ["lbl-queue"])
+        self.assertEqual(self.created()["attachments"], [PR_URL])
+
+    def test_other_teams_ticket_does_not_keep_it_out_of_the_queue(self):
+        self.linear.add("SEC-4", _attached=[PR_URL])
+        self.queue(pr("[v36] SEC-4 fix(l1): x", _author="outsider"))
+        self.assertEqual(self.created()["attachments"], [PR_URL])
+
+    def test_own_ticket_follows_the_pr(self):
+        self.queue(pr("fix(l1): x", _base="main", _author="outsider"))
+        self.assertIsNone(self.created()["project"])
+        self.queue(pr("[v36] fix(l1): x", _base="main", _author="outsider"))
+        self.assertEqual(self.created()["project"], "v36 release")
+        self.assertEqual(len(self.linear.calls("issueCreate")), 1)
 
     def test_permission_errors_other_than_404_fail(self):
         with self.assertRaises(urllib.error.HTTPError):
@@ -292,7 +302,7 @@ class Creation(QueueTest):
     def test_racing_run_creates_one_ticket(self):
         def other_run_creates_it():
             self.linear.before_create = None
-            self.linear.add("EVM-7", ["lbl-queue"], _id=lrq.pr_issue_id(PR_URL))
+            self.linear.add("EVM-7", ["lbl-queue"], _id=lrq.pr_issue_id(PR_URL, TEAM))
 
         self.linear.before_create = other_run_creates_it
         self.queue(pr())
@@ -305,30 +315,60 @@ class Creation(QueueTest):
         self.assertEqual(self.created()["attachments"], [PR_URL])
 
     def test_archived_or_deleted_ticket_is_not_recreated(self):
-        self.linear.add("EVM-7", ["lbl-queue"], _id=lrq.pr_issue_id(PR_URL), _archived=True)
+        self.linear.add("EVM-7", ["lbl-queue"], _id=lrq.pr_issue_id(PR_URL, TEAM), _archived=True)
         self.queue(pr())
         self.assertEqual(self.linear.mutations, [])
 
     def test_ids_are_stable_per_pr(self):
-        self.assertEqual(lrq.pr_issue_id(PR_URL), lrq.pr_issue_id(PR_URL))
-        self.assertNotEqual(lrq.pr_issue_id(PR_URL), lrq.pr_issue_id(f"{PR_URL}0"))
-        self.assertRegex(lrq.pr_issue_id(PR_URL), r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+        self.assertEqual(lrq.pr_issue_id(PR_URL, TEAM), lrq.pr_issue_id(PR_URL, TEAM))
+        self.assertNotEqual(lrq.pr_issue_id(PR_URL, TEAM), lrq.pr_issue_id(f"{PR_URL}0", TEAM))
+        self.assertNotEqual(lrq.pr_issue_id(PR_URL, TEAM), lrq.pr_issue_id(PR_URL, {"id": "another-team"}))
+        self.assertRegex(lrq.pr_issue_id(PR_URL, TEAM),
+                         r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
-class Sweep(QueueTest):
+class Main(QueueTest):
+    def main(self, _flag, _data):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(_data, f)
+        self.addCleanup(os.unlink, f.name)
+        out = io.StringIO()
+        with mock.patch.object(lrq, "team", return_value=TEAM), contextlib.redirect_stdout(out):
+            try:
+                lrq.main([_flag, f.name])
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_event_author_decides_trust(self):
+        self.linear.add("EVM-5")
+        event = {"pull_request": {"html_url": PR_URL, "title": "[v36] fix(l1): x", "head": {"ref": "evm-5"},
+                                  "base": {"ref": "draft/v0.36.0"}, "draft": True, "user": {"login": "outsider"}}}
+        self.assertEqual(self.main("--event", event)[0], 0)
+        self.assertEqual(self.linear.by_identifier("EVM-5")["labels"], [])
+        self.assertEqual(self.created()["state"], "st-progress")
+        event["pull_request"]["user"]["login"] = "member"
+        self.assertEqual(self.main("--event", event)[0], 0)
+        self.assertIn("lbl-queue", self.linear.by_identifier("EVM-5")["labels"])
+
     def test_a_failing_pr_does_not_stop_the_others(self):
         prs = [{"url": f"{PR_URL}{n}", "title": "[v36] fix(l1): x", "headRefName": "kl/x", "baseRefName": "main",
                 "isDraft": False, "author": {"login": "member"}} for n in (1, 2)]
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-            json.dump(prs, f)
-        self.addCleanup(os.unlink, f.name)
         self.linear.fail.add("issueCreate")
-        out = io.StringIO()
-        with mock.patch.object(lrq, "team", return_value=TEAM), contextlib.redirect_stdout(out):
-            with self.assertRaises(SystemExit) as e:
-                lrq.main(["--open-prs", f.name])
-        self.assertEqual(e.exception.code, "1 of 2 PRs failed")
-        self.assertIn(f"::error title=Linear review queue::{PR_URL}1: issueCreate failed", out.getvalue())
+        code, out = self.main("--open-prs", prs)
+        self.assertEqual(code, "1 of 2 PRs failed")
+        self.assertIsNone(self.created(f"{PR_URL}1"))
+        self.assertEqual(self.created(f"{PR_URL}2")["state"], "st-review")
+        self.assertIn(f"::error title=Linear review queue::{PR_URL}1: issueCreate failed", out)
+
+    def test_a_github_error_does_not_stop_the_others(self):
+        prs = [{"url": f"{PR_URL}{n}", "title": "[v36] fix(l1): x", "headRefName": "kl/x", "baseRefName": "main",
+                "isDraft": False, "author": {"login": login}} for n, login in ((1, "flaky"), (2, "member"))]
+        code, out = self.main("--open-prs", prs)
+        self.assertEqual(code, "1 of 2 PRs failed")
+        self.assertIn(f"::error title=Linear review queue::{PR_URL}1: HTTP Error 500", out)
+        self.assertEqual(self.created(f"{PR_URL}2")["state"], "st-review")
         self.assertEqual([c["url"] for c in self.linear.calls("attachmentLinkGitHubPR")], [f"{PR_URL}2"])
 
 
@@ -355,6 +395,10 @@ class Area(QueueTest):
         self.assertEqual(self.area(["l1-contracts/selectors", "l1-contracts/zkstack-out/X.json",
                                     "l1-contracts/contracts/bridge/X.sol"]), "Contracts")
 
+    def test_github_scripts_are_ci(self):
+        self.assertEqual(self.area([".github/scripts/linear_review_queue.py"]), "CI")
+        self.assertEqual(self.area(["scripts/selectors.ts", ".github/workflows/x.yaml"]), "Scripts")
+
     def test_unknown_files_set_no_area(self):
         self.assertIsNone(self.area(["package.json"]))
         self.assertIsNone(self.area([]))
@@ -362,6 +406,45 @@ class Area(QueueTest):
     def test_title_regex_is_linear(self):
         # CodeQL flagged the earlier form as exponential on `[]` repeats.
         self.assertIsNone(lrq.TITLE.match("[]" + " []" * 5000 + " x"))
+
+
+class Gql(unittest.TestCase):
+    """Linear's errors become LinearError, so main reports the PR and goes on to the next. urlopen is replaced, so no
+    request leaves the machine."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"LINEAR_API_KEY": "test"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_graphql_errors(self):
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"errors":[{"message":"Entity not found"}]}'
+        with mock.patch.object(lrq.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(lrq.LinearError, "Entity not found"):
+                lrq.gql("query{x}")
+
+    def test_http_errors(self):
+        error = urllib.error.HTTPError(lrq.API, 400, "Bad Request", {}, io.BytesIO(b"bad query"))
+        with mock.patch.object(lrq.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaisesRegex(lrq.LinearError, "HTTP 400: bad query"):
+                lrq.gql("query{x}")
+
+
+class ReleaseProject(unittest.TestCase):
+    def project(self, _tag, _variable=None):
+        with mock.patch.dict(os.environ, {"LINEAR_RELEASE_PROJECTS": json.dumps(_variable or {})}):
+            return (lrq.release_project(_tag, TEAM) or {}).get("id")
+
+    def test_variable_first_else_the_one_project_named_after_it(self):
+        self.assertEqual(self.project("v34-era", {"v34-era": "prj-35"}), "prj-35")
+        self.assertEqual(self.project("v36", {"v34-era": "prj-35"}), "prj-36")
+        self.assertIsNone(self.project("v34-era"))
+        self.assertIsNone(self.project("v37"))
+        self.assertIsNone(self.project(None))
+
+    def test_variable_naming_no_active_project(self):
+        self.assertIsNone(self.project("v36", {"v36": "prj-gone"}))
 
 
 class Release(unittest.TestCase):

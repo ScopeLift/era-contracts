@@ -41,6 +41,7 @@ class DerivedTag(unittest.TestCase):
 
     def test_head_wins_for_release_merges(self):
         self.assertEqual(derived_tag("draft/v0.35.0", "main"), "v35")
+        self.assertEqual(derived_tag("draft/v0.35.0", "draft/v0.34.0"), "v35")
 
     def test_main_and_feature_branches_say_nothing(self):
         self.assertIsNone(derived_tag("kl/feature", "main"))

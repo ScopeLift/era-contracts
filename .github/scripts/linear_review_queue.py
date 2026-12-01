@@ -3,14 +3,15 @@
 
 The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` label. For each PR:
 
-- every EVM issue the PR is attached to, or that its branch name or title names (EVM-123), gets the label;
+- every EVM issue the PR is attached to, or that its branch name or title names (EVM-123), gets the label, unless
+  the PR's author can't push to the repo (below);
 - if there is none (and no issue of another team is attached either), a new EVM issue is created with the label,
   the PR linked, and status "In Progress" for a draft or "Code review" otherwise, placed at the end of that status.
   Its id is derived from the PR's URL, so a run that races another, or retries after the PR link failed, finds that
   issue instead of creating a second one;
 - a PR whose author can't push to the repo (a fork PR from outside the team) changes no existing issue: its title and
-  branch are the author's to write, and Linear's GitHub integration attaches a PR to the issues they name. Such a PR
-  gets an issue of its own, unless an attached EVM issue already has the label;
+  branch are the author's to write, and Linear's GitHub integration attaches a PR to the issues they name. Only the
+  issue created for such a PR counts as linked to it;
 - an EVM issue with no label of the "Area" group gets one, from the PR's title (conventional-commit type and scope)
   or else from the files it changes;
 - an EVM issue with no project gets the project of the PR's release tag (release_tag.py: the title's `[v36]`,
@@ -70,7 +71,7 @@ PATH_AREAS = [
     (r"^(l1|l2|da|system)-contracts/(contracts|bootloader)/", "Contracts"),
     (r"(^|/)upgrade-envs/", "Upgrade"),
     (r"^protocol-ops/", "protocol-ops"),
-    (r"(^|/)(deploy-scripts|scripts)/", "Scripts"),
+    (r"^(?!\.github/)(.*/)?(deploy-scripts|scripts)/", "Scripts"),
     (r"^\.github/", "CI"),
     (r"^(docs|protocol-docs|audits|\.oss-scanner)/|\.md$", "Docs"),
 ]
@@ -162,7 +163,7 @@ def release(_pr):
     return None if tag and conflict(tag, derived) else tag or derived
 
 
-ISSUE_FIELDS = "id identifier title team{key} project{name} labels{nodes{name parent{name}}} attachments{nodes{url}}"
+ISSUE_FIELDS = "id identifier team{key} project{name} labels{nodes{name parent{name}}} attachments{nodes{url}}"
 LINK_PR = "mutation($id:String!,$url:String!){attachmentLinkGitHubPR(issueId:$id,url:$url){success}}"
 
 
@@ -211,11 +212,9 @@ def attached_issues(_url):
     return [a["issue"] for a in gql(q, {"url": _url})["attachmentsForURL"]["nodes"] if a.get("issue")]
 
 
-def linked_issues(_pr, _named):
-    """Issues attached to the PR, plus, if _named, the EVM issues its branch name or title names."""
+def linked_issues(_pr):
+    """Issues attached to the PR, plus the EVM issues its branch name or title names."""
     found = {i["identifier"]: i for i in attached_issues(_pr["url"])}
-    if not _named:
-        return list(found.values())
     # The PR body is left out on purpose: it often mentions related tickets that aren't this PR's.
     q = "query($team:String!,$n:Float!){issues(filter:{team:{key:{eq:$team}},number:{eq:$n}}){nodes{%s}}}" % (
         ISSUE_FIELDS)
@@ -225,9 +224,10 @@ def linked_issues(_pr, _named):
     return list(found.values())
 
 
-def pr_issue_id(_url):
-    """The id of the issue created for a PR: a UUID v4 made from its URL, so every run picks the same one."""
-    return str(uuid.UUID(bytes=hashlib.sha256(_url.encode()).digest()[:16], version=4))
+def pr_issue_id(_url, _team):
+    """The id of the issue created for a PR: a UUID v4 made from its URL, so every run picks the same one. The team's
+    id goes in too, so nobody outside the workspace can take a future PR's id first."""
+    return str(uuid.UUID(bytes=hashlib.sha256(f"{_team['id']} {_url}".encode()).digest()[:16], version=4))
 
 
 def created_issue(_id):
@@ -270,19 +270,16 @@ def add_label(_issue_id, _label_id):
 def queue(_pr, _team, _dry):
     print(f"PR {_pr['url']} ({'draft' if _pr['draft'] else 'ready'}, {_pr['branch']} -> {_pr['base']}): {_pr['title']}")
     trusted = can_push(PR_URL.match(_pr["url"]).group(1), _pr["author"])
-    issues = linked_issues(_pr, trusted)
+    issues, issue_id = linked_issues(_pr), pr_issue_id(_pr["url"], _team)
+    if not trusted:
+        ignored = [i["identifier"] for i in issues if i["id"] != issue_id]
+        if ignored:
+            print(f"  @{_pr['author']} can't push to the repo: attached issues left alone: {', '.join(ignored)}")
+        issues = [i for i in issues if i["id"] == issue_id]
     ours = [i for i in issues if i["team"]["key"] == TEAM_KEY]
     others = [i["identifier"] for i in issues if i["team"]["key"] != TEAM_KEY]
     if others:
         print(f"  attached to issues of other teams, left alone: {', '.join(others)}")
-    if not trusted and ours:
-        # The attachments may come from the title or branch too (Linear's GitHub integration), so none is changed.
-        queued = [i["identifier"] for i in ours if LABEL in [l["name"] for l in i["labels"]["nodes"]]]
-        print(f"  @{_pr['author']} can't push to the repo: attached issues left alone: "
-              f"{', '.join(i['identifier'] for i in ours)}")
-        if queued:
-            return
-        ours = []
     pr_area, project = None, release_project(release(_pr), _team)
 
     for i in ours:
@@ -314,10 +311,9 @@ def queue(_pr, _team, _dry):
     if ours or others:
         return
 
-    issue_id = pr_issue_id(_pr["url"])
     created = created_issue(issue_id)
-    if created and (created["archivedAt"] or created["id"] in [i["id"] for i in issues]):
-        print(f"  {created['identifier']}, created for it earlier, is archived, deleted or linked: left alone")
+    if created and created["archivedAt"]:
+        print(f"  {created['identifier']}, created for it earlier, is archived or deleted: left alone")
         return
     if created:
         print(f"  {created['identifier']}, created for it earlier, isn't linked: linking it")
