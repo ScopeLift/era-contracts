@@ -41,6 +41,10 @@ TEAM = {
 }
 
 
+# Status ids the fake knows as closed; any other counts as "started".
+STATE_TYPES = {"st-done": "completed", "st-canceled": "canceled", "st-duplicate": "duplicate"}
+
+
 class FakeLinear:
     """Linear's issues, labels and PR attachments, answering the queries and mutations the script sends."""
 
@@ -49,6 +53,7 @@ class FakeLinear:
         self.mutations = []
         self.fail = set()  # mutation names that fail once
         self.raced = set()  # mutation names a racing run makes first, so this one fails
+        self.looked_up = []  # issue keys read from titles and branches
         self.before_create = None  # runs inside issueCreate, before the id check (a racing run)
 
     def add(self, _identifier, _labels=(), _attached=(), _project=None, _state="st-review", _sort=0.0, _id=None,
@@ -67,6 +72,7 @@ class FakeLinear:
         """An issue as ISSUE_FIELDS selects it."""
         return {
             "id": _issue["id"], "identifier": _issue["identifier"], "team": {"key": _issue["team"]},
+            "state": {"type": STATE_TYPES.get(_issue["state"], "started")},
             "project": _issue["project"] and {"name": _issue["project"]},
             "labels": {"nodes": [{"name": LABELS[l][0], "parent": LABELS[l][1] and {"name": LABELS[l][1]}}
                                  for l in _issue["labels"]]},
@@ -89,6 +95,7 @@ class FakeLinear:
         if name == "attachmentsForURL":
             return {name: {"nodes": [{"issue": self.view(i)} for i in live if v["url"] in i["attachments"]]}}
         if name == "issues" and "number:" in _query:
+            self.looked_up.append(f"{v['team']}-{v['n']}")
             return {name: {"nodes": [self.view(i) for i in live if i["team"] == v["team"] and i["number"] == v["n"]]}}
         if name == "issues" and "includeArchived:true" in _query:
             hit = self.issues.get(v["id"])
@@ -217,6 +224,7 @@ class OutsideAuthors(QueueTest):
         self.assertEqual(self.linear.by_identifier("EVM-5")["labels"], [])
         self.assertEqual(self.linear.by_identifier("EVM-5")["attachments"], [])
         self.assertEqual(self.created()["attachments"], [PR_URL])
+        self.assertEqual(self.linear.looked_up, [])
 
     def test_attached_ticket_is_left_alone(self):
         self.linear.add("EVM-5", _attached=[PR_URL])
@@ -236,17 +244,20 @@ class OutsideAuthors(QueueTest):
         self.queue(pr("[v36] EVM-5 fix(l1): x", _author="admin"))
         self.assertIn("lbl-queue", self.linear.by_identifier("EVM-5")["labels"])
 
-    def test_queued_ticket_it_names_does_not_keep_it_out_of_the_queue(self):
-        # EVM-6 may be someone else's, or done: the PR still gets a ticket of its own.
-        self.linear.add("EVM-6", ["lbl-queue"], _attached=[PR_URL])
-        self.queue(pr("[v36] EVM-6 fix(l1): x", _author="outsider"))
-        self.assertEqual(self.linear.by_identifier("EVM-6")["labels"], ["lbl-queue"])
-        self.assertEqual(self.created()["attachments"], [PR_URL])
+    def test_open_queued_ticket_attached_keeps_it_in_the_queue(self):
+        # A member filed EVM-6 for the PR (or the author named it): the PR is in the queue through it.
+        self.linear.add("EVM-6", ["lbl-queue"], _attached=[PR_URL], _state="st-hold")
+        self.queue(pr("[v36] fix(l1): x", _author="outsider"))
+        self.assertEqual(self.linear.mutations, [])
 
-    def test_other_teams_ticket_does_not_keep_it_out_of_the_queue(self):
-        self.linear.add("SEC-4", _attached=[PR_URL])
-        self.queue(pr("[v36] SEC-4 fix(l1): x", _author="outsider"))
-        self.assertEqual(self.created()["attachments"], [PR_URL])
+    def test_closed_or_unqueued_ticket_does_not_keep_it_out_of_the_queue(self):
+        for n, (key, labels, state) in enumerate((("EVM-60", ["lbl-queue"], "st-done"), ("EVM-70", [], "st-review"),
+                                                  ("SEC-4", ["lbl-queue"], "st-review"))):
+            url = f"{PR_URL}{n}"
+            self.linear.add(key, labels, _attached=[url], _state=state)
+            self.queue(pr(f"[v36] {key} fix(l1): x", _author="outsider", _url=url))
+            self.assertEqual(self.linear.by_identifier(key)["labels"], labels)
+            self.assertEqual(self.created(url)["attachments"], [url])
 
     def test_own_ticket_follows_the_pr(self):
         self.queue(pr("fix(l1): x", _base="main", _author="outsider"))

@@ -10,8 +10,9 @@ The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` l
   Its id is derived from the PR's URL, so a run that races another, or retries after the PR link failed, finds that
   issue instead of creating a second one;
 - a PR whose author can't push to the repo (a fork PR from outside the team) changes no existing issue: its title and
-  branch are the author's to write, and Linear's GitHub integration attaches a PR to the issues they name. Only the
-  issue created for such a PR counts as linked to it;
+  branch are the author's to write, and Linear's GitHub integration attaches a PR to the issues they name. Its title
+  and branch aren't read for keys, and an issue attached to it keeps it from getting one of its own only if that issue
+  is in the queue and open, so the PR is in the queue either way;
 - an EVM issue with no label of the "Area" group gets one, from the PR's title (conventional-commit type and scope)
   or else from the files it changes;
 - an EVM issue with no project gets the project of the PR's release tag (release_tag.py: the title's `[v36]`,
@@ -46,6 +47,8 @@ LABEL = "era-contracts PR"
 AREA_GROUP = "Area"
 DRAFT_STATE = "In Progress"
 READY_STATE = "Code review"
+# Linear's status types of an issue that is still worked on (not completed, canceled or a duplicate).
+OPEN = ("triage", "backlog", "unstarted", "started")
 # Gap left between the last issue of a status and a new one, in Linear's manual order (sortOrder).
 SORT_ORDER_STEP = 1000.0
 # Pages of 100 files read from GitHub per PR, for the Area fallback.
@@ -163,7 +166,8 @@ def release(_pr):
     return None if tag and conflict(tag, derived) else tag or derived
 
 
-ISSUE_FIELDS = "id identifier team{key} project{name} labels{nodes{name parent{name}}} attachments{nodes{url}}"
+ISSUE_FIELDS = ("id identifier team{key} state{type} project{name} labels{nodes{name parent{name}}} "
+                "attachments{nodes{url}}")
 LINK_PR = "mutation($id:String!,$url:String!){attachmentLinkGitHubPR(issueId:$id,url:$url){success}}"
 
 
@@ -270,12 +274,19 @@ def add_label(_issue_id, _label_id):
 def queue(_pr, _team, _dry):
     print(f"PR {_pr['url']} ({'draft' if _pr['draft'] else 'ready'}, {_pr['branch']} -> {_pr['base']}): {_pr['title']}")
     trusted = can_push(PR_URL.match(_pr["url"]).group(1), _pr["author"])
-    issues, issue_id = linked_issues(_pr), pr_issue_id(_pr["url"], _team)
+    issue_id = pr_issue_id(_pr["url"], _team)
+    issues = linked_issues(_pr) if trusted else attached_issues(_pr["url"])
     if not trusted:
-        ignored = [i["identifier"] for i in issues if i["id"] != issue_id]
-        if ignored:
-            print(f"  @{_pr['author']} can't push to the repo: attached issues left alone: {', '.join(ignored)}")
+        theirs = [i for i in issues if i["id"] != issue_id]
         issues = [i for i in issues if i["id"] == issue_id]
+        if theirs:
+            print(f"  @{_pr['author']} can't push to the repo: attached issues left alone: "
+                  + ", ".join(i["identifier"] for i in theirs))
+        queued = [i["identifier"] for i in theirs if i["team"]["key"] == TEAM_KEY and i["state"]["type"] in OPEN
+                  and LABEL in [l["name"] for l in i["labels"]["nodes"]]]
+        if queued and not issues:
+            print(f"  in the queue through {', '.join(queued)}: no issue of its own")
+            return
     ours = [i for i in issues if i["team"]["key"] == TEAM_KEY]
     others = [i["identifier"] for i in issues if i["team"]["key"] != TEAM_KEY]
     if others:
