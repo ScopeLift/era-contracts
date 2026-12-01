@@ -7,7 +7,7 @@ import re
 
 INFRA = "infra"
 # No space needed after the tag: `[v35]feat: ...` is tagged [v35], not a title still to tag.
-TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]", re.IGNORECASE)
+TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]", re.IGNORECASE | re.ASCII)
 # A release line's own branch (draft/v0.36.0, release/v0.33.0-atomic-interop, the Era line's draft/v0.35.0-era) and the
 # older Era side lines (draft-v34-era-only).
 RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)[\d.]*(-era\b)?")

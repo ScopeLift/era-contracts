@@ -3,8 +3,8 @@
 
 The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` label. For each PR:
 
-- every EVM issue the PR is attached to, or that its branch name or title names (EVM-123), gets the label, unless
-  the PR's author can't push to the repo (below);
+- every open EVM issue the PR is attached to, or that its branch name or title names (EVM-123), gets the label,
+  unless the PR's author can't push to the repo (below);
 - if there is none (and no issue of another team is attached either), a new EVM issue is created with the label,
   the PR linked, and status "In Progress" for a draft or "Code review" otherwise, placed at the end of that status.
   Its id is derived from the PR's URL, so a run that races another, or retries after the PR link failed, finds that
@@ -288,6 +288,12 @@ def queue(_pr, _team, _dry):
             print(f"  in the queue through {', '.join(queued)}: no issue of its own")
             return
     ours = [i for i in issues if i["team"]["key"] == TEAM_KEY]
+    # A closed issue isn't in the queue, and one from an earlier release mustn't get this PR's project. The PR's own
+    # issue stays even closed: someone closed it on purpose, so the PR gets no second one.
+    closed = [i["identifier"] for i in ours if i["state"]["type"] not in OPEN and i["id"] != issue_id]
+    if closed:
+        print(f"  closed issues left alone: {', '.join(closed)}")
+    ours = [i for i in ours if i["identifier"] not in closed]
     others = [i["identifier"] for i in issues if i["team"]["key"] != TEAM_KEY]
     if others:
         print(f"  attached to issues of other teams, left alone: {', '.join(others)}")
@@ -381,7 +387,7 @@ def main(_argv):
     for pr in prs:
         try:
             queue(pr, t, dry)
-        except (LinearError, OSError) as e:
+        except Exception as e:
             print(f"::error title=Linear review queue::{pr['url']}: {e}")
             failed += 1
     if failed:
