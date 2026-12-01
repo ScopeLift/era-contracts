@@ -14,15 +14,15 @@ The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` l
   and branch aren't read for keys, and an issue attached to it keeps it from getting one of its own only if that issue
   is in the queue and open, so the PR is in the queue either way;
 - an EVM issue with no label of the "Area" group gets one, from the PR's title (conventional-commit type and scope)
-  or else from the files it changes;
+  or else from the files it changes (none when GitHub doesn't list them all);
 - an EVM issue with no project gets the project of the PR's release tag (release_tag.py: the title's `[v36]`,
   `[v34-era]` or `[infra]`, else what its branches say): the one in LINEAR_RELEASE_PROJECTS (a JSON object of tag ->
   Linear project id, a repo variable) if the tag is there, else the one active project of the team with `v36` in its
   name. No tag, or no single match: no project, and the morning review-queue task picks one.
 An Area or a project that is already set is never changed.
 
-Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read the author's permission and, when the title doesn't decide
-the Area, the PR's files; LINEAR_RELEASE_PROJECTS optional):
+Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read the author's permission, whether a head branch named like a
+release is a fork's, and, when the title doesn't decide the Area, the PR's files; LINEAR_RELEASE_PROJECTS optional):
     linear_review_queue.py [--dry-run] --event <event.json>     the PR of a pull_request_target event
     linear_review_queue.py [--dry-run] --open-prs <prs.json>    every PR in `gh pr list --json
                                                                 url,title,headRefName,baseRefName,isDraft,author`
@@ -39,7 +39,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from release_tag import conflict, derived_tag, title_tag
+from release_tag import branch_tag, conflict, derived_tag, title_tag
 
 API = "https://api.linear.app/graphql"
 TEAM_KEY = "EVM"
@@ -51,8 +51,8 @@ READY_STATE = "Code review"
 OPEN = ("triage", "backlog", "unstarted", "started")
 # Gap left between the last issue of a status and a new one, in Linear's manual order (sortOrder).
 SORT_ORDER_STEP = 1000.0
-# Pages of 100 files read from GitHub per PR, for the Area fallback.
-MAX_FILE_PAGES = 5
+# Pages of 100 files read from GitHub per PR, for the Area fallback: GitHub lists no more than 3000 files.
+MAX_FILE_PAGES = 30
 ISSUE_KEY = re.compile(rf"\b{TEAM_KEY}-\d+\b", re.IGNORECASE)
 
 # Area from the title: `type(scope): ...`, after any leading ticket keys or `[v37]` tags.
@@ -66,11 +66,13 @@ SCOPE_AREAS = [
     (r"bootloader|interop|atomic-interop|state-transition|l1|l2|bridge|l1-contracts|system-contracts", "Contracts"),
 ]
 # Area from the changed files, first match wins. Tests don't count, and generated files only when nothing else changed.
-TESTS = re.compile(r"(^|/)tests?/")
+TESTS = re.compile(
+    r"(^|/)(tests?|test-contracts|testdata)/|\.(test|spec)\.[cm]?[jt]s$|\.t\.sol$|(^|/)(tests\.rs|test_[^/]*\.py)$")
 GENERATED = re.compile(r"(^|/)((zkstack-out|output)/|selectors$)|AllContractsHashes|^configs/")
 PATH_AREAS = [
     (r"^zkip-poc/", "Research"),
-    (r"(^|/)verifiers?/|[Vv]erifier[^/]*\.sol$|^tools/", "Verifier"),
+    (r"(^|/)verifiers?/|[Vv]erifier[^/]*\.sol$|^tools/verifier-gen/", "Verifier"),
+    (r"^tools/upgrade-readiness-checker/", "Upgrade"),
     (r"^(l1|l2|da|system)-contracts/(contracts|bootloader)/", "Contracts"),
     (r"(^|/)upgrade-envs/", "Upgrade"),
     (r"^protocol-ops/", "protocol-ops"),
@@ -113,14 +115,23 @@ def github(_path):
 
 
 def pr_files(_url):
+    """The files a PR changes, or None when GitHub doesn't list them all."""
     repo, number = PR_URL.match(_url).groups()
     files = []
     for page in range(1, MAX_FILE_PAGES + 1):
         batch = [f["filename"] for f in github(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}")]
         files += batch
         if len(batch) < 100:
-            break
-    return files
+            return files
+    return None
+
+
+def head_in_repo(_pr):
+    """Whether the PR's head branch is in the repo itself: a fork names its branches as it likes."""
+    if _pr["fork"] is None:
+        repo, number = PR_URL.match(_pr["url"]).groups()
+        _pr["fork"] = (github(f"repos/{repo}/pulls/{number}")["head"]["repo"] or {}).get("full_name") != repo
+    return not _pr["fork"]
 
 
 @functools.lru_cache(maxsize=None)
@@ -137,8 +148,9 @@ def can_push(_repo, _login):
 
 def area(_pr):
     """The Area label for a PR: a release branch, else its title's type and scope, else the files it changes."""
-    if RELEASE_LIKE_BRANCH.match(_pr["branch"]) or (re.search(r"\b(sync|merge)\b", _pr["title"], re.IGNORECASE)
-                                          and re.search(r"\b(draft|release)/", _pr["title"])):
+    release_head = RELEASE_LIKE_BRANCH.match(_pr["branch"]) and head_in_repo(_pr)
+    if release_head or (re.search(r"\b(sync|merge)\b", _pr["title"], re.IGNORECASE)
+                        and re.search(r"\b(draft|release)/", _pr["title"])):
         return "Release"
     m = TITLE.match(_pr["title"])
     if m:
@@ -149,6 +161,8 @@ def area(_pr):
             if re.fullmatch(rf"(?:{rx})", scope):
                 return name
     files = pr_files(_pr["url"])
+    if files is None:
+        return None
     untested = [f for f in files if not TESTS.search(f)]
     generated = [f for f in untested if GENERATED.search(f)]
     for group in ([f for f in untested if f not in generated], generated):
@@ -162,7 +176,8 @@ def release(_pr):
     """The release tag of a PR ("v36", "v34-era", "infra"): its title's, else what its branches say, else None. None
     also when the title's contradicts the branches: the title check fails until the author fixes it, and a project set
     meanwhile would stay."""
-    tag, derived = title_tag(_pr["title"]), derived_tag(_pr["branch"], _pr["base"])
+    head = _pr["branch"] if branch_tag(_pr["branch"]) and head_in_repo(_pr) else ""
+    tag, derived = title_tag(_pr["title"]), derived_tag(head, _pr["base"])
     return None if tag and conflict(tag, derived) else tag or derived
 
 
@@ -241,9 +256,17 @@ def created_issue(_id):
     return nodes[0] if nodes else None
 
 
+def mutate(_query, _variables):
+    """Run a mutation, and fail unless Linear says it succeeded: it can answer `success: false` without errors."""
+    (name, result), = gql(_query, _variables).items()
+    if not result["success"]:
+        raise LinearError(f"{name} failed")
+    return result
+
+
 def link_pr(_issue_id, _url):
     try:
-        gql(LINK_PR, {"id": _issue_id, "url": _url})
+        mutate(LINK_PR, {"id": _issue_id, "url": _url})
     except LinearError:
         # A run racing this one linked it first.
         if _issue_id not in [i["id"] for i in attached_issues(_url)]:
@@ -267,8 +290,14 @@ def end_of_state(_team, _state_id):
 
 
 def add_label(_issue_id, _label_id):
-    gql("mutation($id:String!,$label:String!){issueAddLabel(id:$id,labelId:$label){success}}",
-        {"id": _issue_id, "label": _label_id})
+    try:
+        mutate("mutation($id:String!,$label:String!){issueAddLabel(id:$id,labelId:$label){success}}",
+               {"id": _issue_id, "label": _label_id})
+    except LinearError:
+        # A run racing this one added it first.
+        q = "query($id:String!){issue(id:$id){labels{nodes{id}}}}"
+        if _label_id not in [l["id"] for l in gql(q, {"id": _issue_id})["issue"]["labels"]["nodes"]]:
+            raise
 
 
 def queue(_pr, _team, _dry):
@@ -322,8 +351,8 @@ def queue(_pr, _team, _dry):
             elif kind == "attach":
                 link_pr(i["id"], value)
             elif kind == "project":
-                gql("mutation($id:String!,$p:String!){issueUpdate(id:$id,input:{projectId:$p}){success}}",
-                    {"id": i["id"], "p": project["id"]})
+                mutate("mutation($id:String!,$p:String!){issueUpdate(id:$id,input:{projectId:$p}){success}}",
+                       {"id": i["id"], "p": project["id"]})
 
     if ours or others:
         return
@@ -345,8 +374,8 @@ def queue(_pr, _team, _dry):
         return
     if not created:
         try:
-            created = gql(
-                "mutation($input:IssueCreateInput!){issueCreate(input:$input){issue{id identifier url}}}",
+            created = mutate(
+                "mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id identifier url}}}",
                 {"input": {
                     "id": issue_id,
                     "teamId": _team["id"],
@@ -358,7 +387,7 @@ def queue(_pr, _team, _dry):
                     "description": f"Review-queue ticket for {_pr['url']}, opened by @{_pr['author']} on GitHub.",
                     **({"projectId": project["id"]} if project else {}),
                 }},
-            )["issueCreate"]["issue"]
+            )["issue"]
         except LinearError:
             # A run racing this one created it first.
             created = created_issue(issue_id)
@@ -378,10 +407,11 @@ def main(_argv):
     if args[0] == "--event":
         p = data["pull_request"]
         prs = [{"url": p["html_url"], "title": p["title"], "branch": p["head"]["ref"], "base": p["base"]["ref"],
-                "draft": p["draft"], "author": p["user"]["login"]}]
+                "draft": p["draft"], "author": p["user"]["login"],
+                "fork": (p["head"]["repo"] or {}).get("full_name") != p["base"]["repo"]["full_name"]}]
     else:
         prs = [{"url": p["url"], "title": p["title"], "branch": p["headRefName"], "base": p["baseRefName"],
-                "draft": p["isDraft"], "author": p["author"]["login"]} for p in data]
+                "draft": p["isDraft"], "author": p["author"]["login"], "fork": None} for p in data]
     t = team()
     failed = 0
     for pr in prs:

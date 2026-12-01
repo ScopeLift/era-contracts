@@ -30,8 +30,9 @@ def branch_tag(_branch):
 
 
 def derived_tag(_head, _base):
-    """The release a PR's branches say it ships in: its head if that's a release branch (a release merge PR), else its
-    base."""
+    """The release a PR's branches say it ships in: its head if that's a release branch (a release merge PR, or the next
+    release line stacked on the current one), else its base. Pass "" as the head of a fork's PR: a fork names its
+    branches as it likes."""
     return branch_tag(_head) or branch_tag(_base)
 
 

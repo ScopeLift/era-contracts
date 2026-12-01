@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that a PR title starts with its release tag (see release_tag.py), and add the tag when the branches say it.
 
-- No tag, and the head or base branch is a release branch: the title gets that tag (GH_TOKEN with pull-requests: write).
+- No tag, and the base branch, or a head branch in this repo (not a fork's), is a release branch: the title gets that
+  tag (GH_TOKEN with pull-requests: write).
 - No tag, and the branches don't say (main, a feature branch): fail, asking for one.
 - A tag that contradicts the branches (an earlier release, Era vs. ZKsync OS, or [infra] into a release branch): fail.
 
@@ -37,8 +38,11 @@ def main(_argv):
         sys.exit(__doc__)
     with open(paths[0]) as f:
         pr = json.load(f)["pull_request"]
-    title, tag, derived = pr["title"], title_tag(pr["title"]), derived_tag(pr["head"]["ref"], pr["base"]["ref"])
-    print(f"title: {title!r}; tag: {tag}; branches {pr['head']['ref']} -> {pr['base']['ref']} say: {derived}")
+    fork = (pr["head"]["repo"] or {}).get("full_name") != pr["base"]["repo"]["full_name"]
+    title, tag = pr["title"], title_tag(pr["title"])
+    derived = derived_tag("" if fork else pr["head"]["ref"], pr["base"]["ref"])
+    print(f"title: {title!r}; tag: {tag}; branches {pr['head']['ref']} -> {pr['base']['ref']} say: {derived}"
+          + (" (a fork's head doesn't count)" if fork else ""))
 
     if tag:
         why = conflict(tag, derived)
