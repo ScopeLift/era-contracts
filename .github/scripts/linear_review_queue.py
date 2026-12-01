@@ -164,11 +164,11 @@ def area(_pr):
     if files is None:
         return None
     untested = [f for f in files if not TESTS.search(f)]
-    generated = [f for f in untested if GENERATED.search(f)]
-    for group in ([f for f in untested if f not in generated], generated):
-        for rx, name in PATH_AREAS:
-            if any(re.search(rx, f) for f in group):
-                return name
+    non_generated = [f for f in untested if not GENERATED.search(f)]
+    candidates = non_generated or untested
+    for rx, name in PATH_AREAS:
+        if any(re.search(rx, f) for f in candidates):
+            return name
     return "Test-only" if files and not untested else None
 
 
@@ -178,7 +178,7 @@ def release(_pr):
     meanwhile would stay."""
     head = _pr["branch"] if branch_tag(_pr["branch"]) and head_in_repo(_pr) else ""
     tag, derived = title_tag(_pr["title"]), derived_tag(head, _pr["base"])
-    return None if tag and conflict(tag, derived) else tag or derived
+    return None if tag and conflict(tag, derived, _from_head=bool(head)) else tag or derived
 
 
 ISSUE_FIELDS = ("id identifier team{key} state{type} project{name} labels{nodes{name parent{name}}} "

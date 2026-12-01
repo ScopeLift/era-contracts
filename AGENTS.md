@@ -464,7 +464,7 @@ An agent without Linear access **MUST** say so in its report instead of skipping
 
 ## PR Title Release Tag
 
-Every PR title **MUST** start with the release the change ships in: `[v36]`, `[v34-era]`, ..., or `[infra]` for work into main that isn't tied to a release (CI, tooling, docs). For example: `[v36] feat(interop): ...`. A PR into a release branch ships in that release, so it takes that release's tag even for CI or docs; a later release than the base branch's is fine (`[v37]` work stacked on `draft/v0.36.0`). The `PR title release tag` workflow adds the tag when the base branch, or a head branch in this repo (not a fork's), is a release branch, and fails otherwise until the title has one. The Linear review queue uses the tag to pick the ticket's project.
+Every PR title **MUST** start with the release the change ships in: `[v36]`, `[v34-era]`, ..., or `[infra]` for work into main that isn't tied to a release (CI, tooling, docs). For example: `[v36] feat(interop): ...`. A PR into a release branch ships in that release, so it takes that release's tag even for CI or docs; a later release than the base branch's is fine for feature work stacked on that branch (`[v37]` into `draft/v0.36.0`). A release branch merged from this repo takes its own tag. The `PR title release tag` workflow adds the tag when the base branch, or a head branch in this repo (not a fork's), is a release branch, and fails otherwise until the title has one. The Linear review queue uses the tag to pick the ticket's project.
 
 ## Git Best Practices
 

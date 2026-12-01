@@ -5,6 +5,7 @@
   tag (GH_TOKEN with pull-requests: write).
 - No tag, and the branches don't say (main, a feature branch): fail, asking for one.
 - A tag that contradicts the branches (an earlier release, Era vs. ZKsync OS, or [infra] into a release branch): fail.
+  A release head in this repo requires its own tag; a later tag is allowed only for work stacked on a release base.
 
 Usage: pr_release_tag.py [--dry-run] <event.json>   (--dry-run prints the new title instead of setting it)
 """
@@ -13,7 +14,7 @@ import os
 import sys
 import urllib.request
 
-from release_tag import INFRA, conflict, derived_tag, title_tag
+from release_tag import INFRA, branch_tag, conflict, derived_tag, title_tag
 
 HELP = (
     "Start the PR title with the release it ships in: [v36], [v34-era], ..., or [infra] for work into main that isn't "
@@ -40,12 +41,13 @@ def main(_argv):
         pr = json.load(f)["pull_request"]
     fork = (pr["head"]["repo"] or {}).get("full_name") != pr["base"]["repo"]["full_name"]
     title, tag = pr["title"], title_tag(pr["title"])
-    derived = derived_tag("" if fork else pr["head"]["ref"], pr["base"]["ref"])
+    head = "" if fork else pr["head"]["ref"]
+    derived = derived_tag(head, pr["base"]["ref"])
     print(f"title: {title!r}; tag: {tag}; branches {pr['head']['ref']} -> {pr['base']['ref']} say: {derived}"
           + (" (a fork's head doesn't count)" if fork else ""))
 
     if tag:
-        why = conflict(tag, derived)
+        why = conflict(tag, derived, _from_head=bool(branch_tag(head)))
         if why:
             print(f"::error title=PR title release tag::{why}. {HELP}")
             sys.exit(1)

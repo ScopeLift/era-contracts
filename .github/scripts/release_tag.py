@@ -36,14 +36,14 @@ def derived_tag(_head, _base):
     return branch_tag(_head) or branch_tag(_base)
 
 
-def conflict(_tag, _derived):
-    """Why a title tag contradicts the release its branches say, or None. A later release than the base is fine
-    (work stacked on the current release line for the next one); an earlier one, the other flavour, or [infra] is not:
-    whatever goes into a release branch ships in that release."""
+def conflict(_tag, _derived, *, _from_head=False):
+    """Why a title tag contradicts the release its branches say, or None. A release head takes its own tag; a later
+    tag is allowed only when the base supplies the release (work stacked on the current line for the next one). An
+    earlier tag, the other flavour, or [infra] conflicts with a release branch."""
     if not _derived or _tag == _derived:
         return None
-    if _tag == INFRA:
-        return f"the title says [{INFRA}], but the branches say [{_derived}]"
+    if _from_head or _tag == INFRA:
+        return f"the title says [{_tag}], but the branches say [{_derived}]"
     t, d = re.fullmatch(r"v(\d+)(-era)?", _tag), re.fullmatch(r"v(\d+)(-era)?", _derived)
     if t.group(2) == d.group(2) and int(t.group(1)) > int(d.group(1)):
         return None
