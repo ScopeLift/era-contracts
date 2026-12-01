@@ -40,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_RELEASE_PROJECTS: ${{ vars.LINEAR_RELEASE_PROJECTS }}
         run: python3 .github/scripts/linear_review_queue.py --event "$GITHUB_EVENT_PATH"
 
       - name: Label or create the Linear tickets of all open PRs
@@ -47,6 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_RELEASE_PROJECTS: ${{ vars.LINEAR_RELEASE_PROJECTS }}
         run: |
           gh pr list -R "$GITHUB_REPOSITORY" --state open --limit 200 \
             --json url,title,headRefName,baseRefName,isDraft,author > "$RUNNER_TEMP/open-prs.json"

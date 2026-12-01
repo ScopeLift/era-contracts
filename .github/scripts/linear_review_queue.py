@@ -8,12 +8,14 @@ The queue is the Protocol (EVM) team's open issues with the `era-contracts PR` l
   the PR linked, and status "In Progress" for a draft or "Code review" otherwise, placed at the end of that status;
 - an EVM issue with no label of the "Area" group gets one, from the PR's title (conventional-commit type and scope)
   or else from the files it changes;
-- an EVM issue with no project gets the release project when the PR names its release (a `[v36]` title tag, a
-  `draft/v0.36.0` head or base branch) and exactly one active project of the team has `v36` in its name.
-  Side lines (draft-v34-era-only) and PRs into main get no project: the morning review-queue task picks one.
+- an EVM issue with no project gets the project of the PR's release tag (release_tag.py: the title's `[v36]`,
+  `[v34-era]` or `[infra]`, else what its branches say): the one in LINEAR_RELEASE_PROJECTS (a JSON object of tag ->
+  Linear project id, a repo variable) if the tag is there, else the one active project of the team with `v36` in its
+  name. No tag, or no single match: no project, and the morning review-queue task picks one.
 An Area or a project that is already set is never changed.
 
-Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read a PR's files when its title doesn't decide its Area):
+Usage (LINEAR_API_KEY in the environment; GH_TOKEN to read a PR's files when its title doesn't decide its Area;
+LINEAR_RELEASE_PROJECTS optional):
     linear_review_queue.py [--dry-run] --event <event.json>     the PR of a pull_request_target event
     linear_review_queue.py [--dry-run] --open-prs <prs.json>    every PR in `gh pr list --json
                                                                 url,title,headRefName,baseRefName,isDraft,author`
@@ -25,6 +27,8 @@ import re
 import sys
 import urllib.error
 import urllib.request
+
+from release_tag import derived_tag, title_tag
 
 API = "https://api.linear.app/graphql"
 TEAM_KEY = "EVM"
@@ -60,10 +64,7 @@ PATH_AREAS = [
     (r"^\.github/", "CI"),
     (r"^(docs|protocol-docs|audits|\.oss-scanner)/|\.md$", "Docs"),
 ]
-# A release line's own branch (draft/v0.36.0, release/v0.33.0-...). Side lines like draft-v34-era-only are not a release.
-RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)")
 RELEASE_LIKE_BRANCH = re.compile(r"^(?:draft|release)[/-]")
-RELEASE_TAG = re.compile(r"\[v(\d+)\]", re.IGNORECASE)
 
 
 def gql(_query, _variables=None):
@@ -98,11 +99,6 @@ def pr_files(_url):
     return files
 
 
-def release_branch(_branch):
-    m = RELEASE_BRANCH.match(_branch)
-    return m and m.group(1)
-
-
 def area(_pr):
     """The Area label for a PR: a release branch, else its title's type and scope, else the files it changes."""
     if RELEASE_LIKE_BRANCH.match(_pr["branch"]) or (re.search(r"\b(sync|merge)\b", _pr["title"], re.IGNORECASE)
@@ -125,9 +121,8 @@ def area(_pr):
 
 
 def release(_pr):
-    """The protocol version (e.g. "36") a PR ships in, when it says so."""
-    m = RELEASE_TAG.search(_pr["title"])
-    return (m and m.group(1)) or release_branch(_pr["branch"]) or release_branch(_pr["base"])
+    """The release tag of a PR ("v36", "v34-era", "infra"): its title's, else what its branches say, else None."""
+    return title_tag(_pr["title"]) or derived_tag(_pr["branch"], _pr["base"])
 
 
 ISSUE_FIELDS = "id identifier title team{key} project{name} labels{nodes{name parent{name}}} attachments{nodes{url}}"
@@ -159,10 +154,17 @@ def team():
     }
 
 
-def release_project(_version, _team):
-    if not _version:
+def release_project(_tag, _team):
+    """The project for a release tag: LINEAR_RELEASE_PROJECTS's, else the one active project named after it (v36)."""
+    if not _tag:
         return None
-    hits = [p for p in _team["projects"] if re.search(rf"\bv{_version}\b", p["name"], re.IGNORECASE)]
+    by_id = {p["id"]: p for p in _team["projects"]}
+    chosen = json.loads(os.environ.get("LINEAR_RELEASE_PROJECTS") or "{}").get(_tag)
+    if chosen:
+        return by_id.get(chosen)
+    if not re.fullmatch(r"v\d+", _tag):
+        return None
+    hits = [p for p in _team["projects"] if re.search(rf"\b{_tag}\b", p["name"], re.IGNORECASE)]
     return hits[0] if len(hits) == 1 else None
 
 

@@ -1,0 +1,43 @@
+"""The release tag at the start of a PR title: `[v36]`, `[v34-era]`, or `[infra]` for work not tied to a release.
+
+Shared by pr_release_tag.py (the title check) and linear_review_queue.py (the Linear project choice).
+"""
+import re
+
+INFRA = "infra"
+TAG = re.compile(r"^\[(v\d+(?:-era)?|infra)\]\s", re.IGNORECASE)
+# A release line's own branch (draft/v0.36.0, release/v0.33.0-atomic-interop) and the Era side lines (draft-v34-era-only).
+RELEASE_BRANCH = re.compile(r"^(?:draft|release)/v?0\.(\d+)")
+ERA_BRANCH = re.compile(r"^draft-v(\d+)-era")
+
+
+def title_tag(_title):
+    """The tag the title starts with, lowercased, or None."""
+    m = TAG.match(_title)
+    return m and m.group(1).lower()
+
+
+def branch_tag(_branch):
+    """The release a branch belongs to, as a tag, or None for main and feature branches."""
+    m = RELEASE_BRANCH.match(_branch)
+    if m:
+        return f"v{m.group(1)}"
+    m = ERA_BRANCH.match(_branch)
+    return m and f"v{m.group(1)}-era"
+
+
+def derived_tag(_head, _base):
+    """The release a PR's branches say it ships in: its head if that's a release branch (a release merge PR), else its
+    base."""
+    return branch_tag(_head) or branch_tag(_base)
+
+
+def conflict(_tag, _derived):
+    """Why a title tag contradicts the release its branches say, or None. A later release than the base is fine
+    (work stacked on the current release line for the next one); an earlier one, or the other flavour, is not."""
+    if not _derived or _tag == INFRA or _tag == _derived:
+        return None
+    t, d = re.fullmatch(r"v(\d+)(-era)?", _tag), re.fullmatch(r"v(\d+)(-era)?", _derived)
+    if t.group(2) == d.group(2) and int(t.group(1)) > int(d.group(1)):
+        return None
+    return f"the title says [{_tag}], but the branches say [{_derived}]"
