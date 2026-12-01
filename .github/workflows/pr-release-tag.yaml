@@ -1,6 +1,6 @@
-# Every PR title starts with the release it ships in: [v36], [v34-era], ..., or [infra] for work not tied to a release.
-# When the PR's head or base is a release branch, a missing tag is added; otherwise the check fails until the author adds
-# one. See .github/scripts/pr_release_tag.py. Linear's review queue uses the tag to pick the ticket's project.
+# Every PR title starts with the release it ships in: [v36], [v34-era], ..., or [infra] for work into main that isn't
+# tied to a release. When the base, or a head in this repo, is a release branch, a missing tag is added; otherwise the
+# check fails until the author adds one. See .github/scripts/pr_release_tag.py. Linear's queue uses it for the project.
 #
 # pull_request_target, so it can fix fork PRs' titles too. It is safe here because the job never checks out or runs
 # the PR's code: it checks out the default branch only, and reads the PR's title and branch names as data.
@@ -8,7 +8,7 @@ name: PR title release tag
 
 on:
   pull_request_target:
-    types: [opened, edited, reopened, ready_for_review]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read

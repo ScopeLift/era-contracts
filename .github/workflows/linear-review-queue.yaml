@@ -2,9 +2,8 @@
 # Protocol (EVM) ticket, or creates one, and fills in its Area label and release project when they're missing.
 # See .github/scripts/linear_review_queue.py.
 #
-# - pull_request_target: right when a PR is opened. GitHub runs it from the PR's base branch, so it only fires for
-#   PRs into branches that already have this file (main, and draft branches after they merge main).
-# - schedule: hourly sweep over all open PRs, which covers the rest.
+# - pull_request_target: right when a PR is opened, using the workflow on the default branch.
+# - schedule: hourly sweep over all open PRs.
 #
 # pull_request_target gives fork PRs the secret too. It is safe here because the job never checks out or runs the
 # PR's code: it checks out the default branch only, and reads the PR's title and branch name as data.
