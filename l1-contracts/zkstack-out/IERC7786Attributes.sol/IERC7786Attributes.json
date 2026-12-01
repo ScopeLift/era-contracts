@@ -29,7 +29,7 @@
             "internalType": "bytes32[]"
           },
           {
-            "name": "legChainIds",
+            "name": "legSourceChainIds",
             "type": "uint256[]",
             "internalType": "uint256[]"
           },

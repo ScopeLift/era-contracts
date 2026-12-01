@@ -50,9 +50,9 @@
   {
     "contractName": "l1-contracts/AtomicFlowManager",
     "evmBytecodePath": "/l1-contracts/out/AtomicFlowManager.sol/AtomicFlowManager.json",
-    "evmBytecodeHash": "0x66b9efbbba828a56d141a2f84a2c3d6c262f3c7228d188149332d3b6b12998be",
-    "evmDeployedBytecodeHash": "0xc9dec22131c95dd4ceeac30546e44fb12325b473400468ad7707dee64c013a73",
-    "evmDeployedBytecodeBlakeHash": "0xc52df41a28891c5343eaedb493cfaf4fc6422e294d21c052e41bafb682458d41",
+    "evmBytecodeHash": "0x9836e09e7c05bc65a11e9899d41788b69d2ede8ab93b025c9562f456df1c33dd",
+    "evmDeployedBytecodeHash": "0xd1da97fc5d0b4c5647f91623337735a5eaccddc442f1b339a450a5f4d44258b9",
+    "evmDeployedBytecodeBlakeHash": "0x1eb3841df9b5f3b23e11475d820e22f16daf878568b2448b51d744991266e3d2",
     "evmDeployedBytecodeLength": 15262
   },
   {
