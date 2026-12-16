@@ -2,9 +2,11 @@
 pragma solidity 0.8.28;
 
 import {IAccessControl} from "@openzeppelin/contracts-v4/access/IAccessControl.sol";
+import {IERC5805} from "@openzeppelin/contracts-v4/interfaces/IERC5805.sol";
 import {BeaconProxy} from "@openzeppelin/contracts-v4/proxy/beacon/BeaconProxy.sol";
 import {UpgradeableBeacon} from "@openzeppelin/contracts-v4/proxy/beacon/UpgradeableBeacon.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts-v4/proxy/ERC1967/ERC1967Proxy.sol";
+import {IERC20} from "@openzeppelin/contracts-v4/token/ERC20/IERC20.sol";
 import {L1ZkTokenDeploymentHelpers} from "test/helpers/L1ZkTokenDeploymentHelpers.sol";
 import {EraZkWithdrawalV31ProofFixture} from "test/fixtures/EraZkWithdrawalV31ProofFixture.sol";
 import {SepoliaStageBridgeMigrationFixture as Stage} from "test/fixtures/SepoliaStageBridgeMigrationFixture.sol";
@@ -191,7 +193,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
         bytes memory _calldata = system.upgrade.roleGrantCalldata();
         address _admin = system.upgrade.roleGrantSender();
         bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
-        vm.expectEmit(true, true, true, false, _target);
+        vm.expectEmit(_target);
         emit IAccessControl.RoleGranted(_minterRole, address(system.bridgedToken), _admin);
         vm.prank(_admin);
         (bool _success, bytes memory _returnData) = _target.call(_calldata);
@@ -210,7 +212,7 @@ abstract contract BridgedZkMigrationScriptTest is L1ZkTokenDeploymentHelpers {
         bytes memory _calldata = system.upgrade.beaconUpgradeCalldata();
         // Prank only the final authorized caller. ProtocolUpgradeHandler approvals and timelocks are not simulated.
         address _beaconOwner = system.upgrade.beaconOwner();
-        vm.expectEmit(true, false, false, false, _target);
+        vm.expectEmit(_target);
         emit UpgradeableBeacon.Upgraded(address(system.implementation));
         vm.prank(_beaconOwner);
         (bool _success, bytes memory _returnData) = _target.call(_calldata);
@@ -255,6 +257,7 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
 
     uint256 internal constant HOLDER_BALANCE = 1_000 ether;
     uint256 internal constant HOLDER_ALLOWANCE = 75 ether;
+    uint256 internal constant PARTIAL_MIGRATION_AMOUNT = HOLDER_BALANCE / 3;
     // Keep synthetic withdrawals beyond the executed batches at the fork pins and past the v31 upgrade markers.
     uint256 internal constant SYNTHETIC_WITHDRAWAL_BATCH_NUMBER = type(uint64).max;
 
@@ -306,26 +309,44 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         _firstAmount = _bound(_firstAmount, 1, HOLDER_BALANCE - 1);
         _fundLegacyHolderAndApproveSpender();
         _grantMintingPermissionThenUpgradeBeacon();
-        uint256 _combinedSupply = system.bridgedToken.totalSupply() + system.governanceToken.totalSupply();
+        uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
 
-        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
-        emit BridgedStandardErc20V2.BalanceMigrated(holder, _firstAmount);
+        _migrateLegacyBalance(_firstAmount);
+        _assertMigrationState(_legacySupply, _governanceSupply, _firstAmount);
+
+        _migrateLegacyBalance(HOLDER_BALANCE - _firstAmount);
+        _assertMigrationState(_legacySupply, _governanceSupply, HOLDER_BALANCE);
+    }
+
+    function test_MigratingAfterDelegationIncreasesCurrentVotesWithoutChangingPastVotes() public {
+        _fundLegacyHolderAndApproveSpender();
+        _grantMintingPermissionThenUpgradeBeacon();
+        IERC5805 _votes = IERC5805(address(system.governanceToken));
+        address _delegatee = makeAddr("L1 delegate");
+
+        _migrateLegacyBalance(PARTIAL_MIGRATION_AMOUNT);
+        assertEq(_votes.delegates(holder), address(0));
+        assertEq(_votes.getVotes(holder), 0);
+        assertEq(_votes.getVotes(_delegatee), 0);
+
+        // The token uses timestamps. Give each mint and the delegation a distinct checkpoint.
+        uint48 _firstMintTime = _votes.clock();
+        vm.warp(_firstMintTime + 1);
         vm.prank(holder);
-        system.bridgedToken.migrateBalance(_firstAmount);
+        _votes.delegate(_delegatee);
+        assertEq(_votes.getVotes(_delegatee), PARTIAL_MIGRATION_AMOUNT);
 
-        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE - _firstAmount);
-        assertEq(system.governanceToken.balanceOf(holder), _firstAmount);
-        assertEq(system.bridgedToken.totalSupply() + system.governanceToken.totalSupply(), _combinedSupply);
+        uint48 _delegationTime = _votes.clock();
+        vm.warp(_delegationTime + 1);
+        _migrateLegacyBalance(HOLDER_BALANCE - PARTIAL_MIGRATION_AMOUNT);
 
-        vm.expectEmit(true, false, false, true, address(system.bridgedToken));
-        emit BridgedStandardErc20V2.BalanceMigrated(holder, HOLDER_BALANCE - _firstAmount);
-        vm.prank(holder);
-        system.bridgedToken.migrateBalance(HOLDER_BALANCE - _firstAmount);
-
-        assertEq(system.bridgedToken.balanceOf(holder), 0);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
-        assertEq(system.bridgedToken.totalSupply() + system.governanceToken.totalSupply(), _combinedSupply);
-        assertEq(system.bridgedToken.allowance(holder, spender), HOLDER_ALLOWANCE);
+        assertEq(_votes.delegates(holder), _delegatee);
+        assertEq(_votes.getVotes(holder), 0);
+        assertEq(_votes.getVotes(_delegatee), HOLDER_BALANCE);
+        assertEq(_votes.getPastVotes(_delegatee, _firstMintTime), 0);
+        assertEq(_votes.getPastVotes(_delegatee, _delegationTime), PARTIAL_MIGRATION_AMOUNT);
+        assertEq(_votes.getPastTotalSupply(_delegationTime), PARTIAL_MIGRATION_AMOUNT);
     }
 
     function test_RepeatedLegacyFundingFinalizesDistinctSyntheticWithdrawals() public {
@@ -350,28 +371,49 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
     function test_ARejectedGovernanceMintPreservesLegacyTokensUntilPermissionIsGranted() public {
         _fundLegacyHolderAndApproveSpender();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
         _executeGeneratedBeaconUpgrade();
 
         // Deliberately omit the first governance action to verify the cross-token rollback.
-        vm.expectRevert(
-            _accessControlMissingRoleError(address(system.bridgedToken), system.governanceToken.MINTER_ROLE())
-        );
-        vm.prank(holder);
-        system.bridgedToken.migrateBalance(HOLDER_BALANCE);
-
-        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE);
-        assertEq(system.bridgedToken.totalSupply(), _legacySupply);
-        assertEq(system.governanceToken.balanceOf(holder), 0);
-        assertEq(system.governanceToken.totalSupply(), 0);
+        _expectMigrationToFailWithoutMinterRole(HOLDER_BALANCE);
+        _assertMigrationState(_legacySupply, _governanceSupply, 0);
 
         _executeGeneratedMinterGrant();
-        vm.prank(holder);
-        system.bridgedToken.migrateBalance(HOLDER_BALANCE);
+        _migrateLegacyBalance(HOLDER_BALANCE);
+        _assertMigrationState(_legacySupply, _governanceSupply, HOLDER_BALANCE);
+    }
 
-        assertEq(system.bridgedToken.balanceOf(holder), 0);
-        assertEq(system.bridgedToken.totalSupply(), _legacySupply - HOLDER_BALANCE);
-        assertEq(system.governanceToken.balanceOf(holder), HOLDER_BALANCE);
-        assertEq(system.governanceToken.totalSupply(), HOLDER_BALANCE);
+    function test_RevokingTheMinterRoleBetweenMigrationsPreservesBalancesAndVotesUntilRetry() public {
+        _fundLegacyHolderAndApproveSpender();
+        _grantMintingPermissionThenUpgradeBeacon();
+        uint256 _legacySupply = system.bridgedToken.totalSupply();
+        uint256 _governanceSupply = system.governanceToken.totalSupply();
+        IERC5805 _votes = IERC5805(address(system.governanceToken));
+
+        _migrateLegacyBalance(PARTIAL_MIGRATION_AMOUNT);
+        _assertMigrationState(_legacySupply, _governanceSupply, PARTIAL_MIGRATION_AMOUNT);
+        vm.prank(holder);
+        _votes.delegate(holder);
+        assertEq(_votes.getVotes(holder), PARTIAL_MIGRATION_AMOUNT);
+
+        bytes32 _minterRole = system.governanceToken.MINTER_ROLE();
+        address _admin = system.upgrade.roleGrantSender();
+        vm.expectEmit(address(system.governanceToken));
+        emit IAccessControl.RoleRevoked(_minterRole, address(system.bridgedToken), _admin);
+        vm.prank(_admin);
+        system.governanceToken.revokeRole(_minterRole, address(system.bridgedToken));
+
+        _expectMigrationToFailWithoutMinterRole(HOLDER_BALANCE - PARTIAL_MIGRATION_AMOUNT);
+        _assertMigrationState(_legacySupply, _governanceSupply, PARTIAL_MIGRATION_AMOUNT);
+        assertEq(_votes.getVotes(holder), PARTIAL_MIGRATION_AMOUNT);
+
+        uint48 _failedMigrationTime = _votes.clock();
+        vm.warp(_failedMigrationTime + 1);
+        _executeGeneratedMinterGrant();
+        _migrateLegacyBalance(HOLDER_BALANCE - PARTIAL_MIGRATION_AMOUNT);
+        _assertMigrationState(_legacySupply, _governanceSupply, HOLDER_BALANCE);
+        assertEq(_votes.getVotes(holder), HOLDER_BALANCE);
+        assertEq(_votes.getPastVotes(holder, _failedMigrationTime), PARTIAL_MIGRATION_AMOUNT);
     }
 
     function test_FinalizingAnEraZkWithdrawalMintsGovernanceTokensThroughTheDeployedVault() public {
@@ -566,6 +608,14 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         );
     }
 
+    function _assertMigrationState(uint256 _legacySupply, uint256 _governanceSupply, uint256 _migrated) internal view {
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE - _migrated);
+        assertEq(system.bridgedToken.totalSupply(), _legacySupply - _migrated);
+        assertEq(system.governanceToken.balanceOf(holder), _migrated);
+        assertEq(system.governanceToken.totalSupply(), _governanceSupply + _migrated);
+        assertEq(system.bridgedToken.allowance(holder, spender), HOLDER_ALLOWANCE);
+    }
+
     function _readLegacyState() internal view returns (LegacyState memory) {
         return
             LegacyState({
@@ -723,7 +773,7 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         vm.mockCall(_proofVerifier, _proofCall, abi.encode(true));
         vm.expectCall(_proofVerifier, _proofCall);
         if (_assetId == deployedBridge.zkAssetId) {
-            vm.expectEmit(true, false, false, true, address(system.bridgedToken));
+            vm.expectEmit(address(system.bridgedToken));
             emit IBridgedStandardToken.BridgeMint(holder, _amount);
         }
         deployedBridge.nullifier.finalizeDeposit(_params);
@@ -739,6 +789,25 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "");
         vm.prank(holder);
         system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
+    }
+
+    function _migrateLegacyBalance(uint256 _amount) internal {
+        vm.expectEmit(address(system.bridgedToken));
+        emit IERC20.Transfer(holder, address(0), _amount);
+        vm.expectEmit(address(system.governanceToken));
+        emit IERC20.Transfer(address(0), holder, _amount);
+        vm.expectEmit(address(system.bridgedToken));
+        emit BridgedStandardErc20V2.BalanceMigrated(holder, _amount);
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(_amount);
+    }
+
+    function _expectMigrationToFailWithoutMinterRole(uint256 _amount) internal {
+        vm.expectRevert(
+            _accessControlMissingRoleError(address(system.bridgedToken), system.governanceToken.MINTER_ROLE())
+        );
+        vm.prank(holder);
+        system.bridgedToken.migrateBalance(_amount);
     }
 
     function _expectCalldataGenerationToRejectMismatchedImplementation(address _implementation) internal {
