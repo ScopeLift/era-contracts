@@ -162,6 +162,17 @@ tracker balance while reducing the Era balance, without recreating legacy supply
 registered through the real vault and uses the same upgraded beacon. These checks verify Ethereum payout
 wiring; the local suite verifies receipt of return transfers on Era. All fork pins require archive state.
 
+For **failed deposits to Era**, the beacon implementation at claim time determines the payout.
+After the upgrade, the original L1 depositor receives one `L1ZkToken` per unit of legacy bridged ZK
+burned, even if the deposit preceded the upgrade. The legacy ZK stays burned. Other Era assets on
+the beacon still refund their original bridged token.
+
+Use `L1AssetRouter.bridgeRecoverFailedTransfer` for Era-origin assets. A successful claim consumes the
+deposit record and restores the asset's L1 and Era tracker balances. If proof verification or minting
+fails, the deposit remains claimable. On Mainnet and Sepolia staging forks, the tests submit a
+synthetic failure batch as the registered chain. The deployed MessageRoot verifies the proof against
+the transaction hash returned by Bridgehub.
+
 The Mainnet script suite also runs a separate **real-proof migration regression** using
 [`EraZkWithdrawalV31ProofFixture.sol`](../../test/fixtures/EraZkWithdrawalV31ProofFixture.sol).
 The fixture captures the original message and proof for a 43,301.1 ZK withdrawal in Era batch `520171`,
