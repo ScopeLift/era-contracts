@@ -14,6 +14,7 @@ import {
     MAINNET_RPC_URL_ENV_VAR,
     SEPOLIA_RPC_URL_ENV_VAR,
     WITHDRAWAL_TEST_REPEATED_WITHDRAWAL_COUNT,
+    WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
     WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH
 } from "test/foundry/TestConstants.sol";
 import {
@@ -26,21 +27,27 @@ import {IBridgedStandardToken} from "contracts/bridge/interfaces/IBridgedStandar
 import {IL1ZkToken} from "contracts/bridge/interfaces/IL1ZkToken.sol";
 import {L1NativeTokenVault} from "contracts/bridge/ntv/L1NativeTokenVault.sol";
 import {L1AssetRouter} from "contracts/bridge/asset-router/L1AssetRouter.sol";
+import {IL1AssetRouter} from "contracts/bridge/asset-router/IL1AssetRouter.sol";
+import {NEW_ENCODING_VERSION} from "contracts/bridge/asset-router/IAssetRouterBase.sol";
 import {IAssetRouterShared} from "contracts/bridge/asset-router/IAssetRouterShared.sol";
 import {L1Nullifier} from "contracts/bridge/L1Nullifier.sol";
 import {FinalizeL1DepositParams} from "contracts/bridge/interfaces/IL1Nullifier.sol";
 import {IL1Bridgehub} from "contracts/core/bridgehub/IL1Bridgehub.sol";
+import {L2TransactionRequestTwoBridgesOuter} from "contracts/core/bridgehub/IBridgehubBase.sol";
 import {IMessageVerification} from "contracts/common/interfaces/IMessageVerification.sol";
 import {L1MessageRoot} from "contracts/core/message-root/L1MessageRoot.sol";
 import {L1AssetTracker} from "contracts/bridge/asset-tracker/L1AssetTracker.sol";
-import {L2Message} from "contracts/common/Messaging.sol";
+import {L2Message, TxStatus} from "contracts/common/Messaging.sol";
+import {MessageHashing} from "contracts/common/libraries/MessageHashing.sol";
 import {
+    L2_L1_LOGS_TREE_DEFAULT_LEAF_HASH,
     L2_TO_L1_LOGS_MERKLE_TREE_DEPTH,
+    REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
     SEPOLIA_BRIDGED_ZK_MIGRATION_FORK_BLOCK,
     SEPOLIA_CHAIN_ID,
     SUPPORTED_PROOF_METADATA_VERSION
 } from "contracts/common/Config.sol";
-import {InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
+import {DepositDoesNotExist, InvalidProof, WithdrawalAlreadyFinalized} from "contracts/common/L1ContractErrors.sol";
 import {L2_ASSET_ROUTER_ADDR} from "contracts/common/l2-helpers/L2ContractAddresses.sol";
 import {DataEncoding} from "contracts/common/libraries/DataEncoding.sol";
 import {BridgeMigrationNetworkConfig} from "deploy-scripts/bridge-migration/BridgeMigrationNetworkConfig.sol";
@@ -255,6 +262,21 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         bytes32 zkAssetId;
     }
 
+    struct EraDeposit {
+        BridgedStandardErc20V2 token;
+        bytes32 assetId;
+        uint256 amount;
+        bytes assetData;
+        bytes32 txHash;
+        bytes32 dataHash;
+        uint256 batchNumber;
+        bytes32[] proof;
+        uint256 initialLegacySupply;
+        uint256 initialGovernanceSupply;
+        uint256 initialL1Balance;
+        uint256 initialEraBalance;
+    }
+
     uint256 internal constant HOLDER_BALANCE = 1_000 ether;
     uint256 internal constant HOLDER_ALLOWANCE = 75 ether;
     uint256 internal constant PARTIAL_MIGRATION_AMOUNT = HOLDER_BALANCE / 3;
@@ -416,6 +438,63 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         assertEq(_votes.getPastVotes(holder, _failedMigrationTime), PARTIAL_MIGRATION_AMOUNT);
     }
 
+    function testFuzz_AFailedPreUpgradeZkDepositRefundsGovernanceZkAfterTheUpgrade(uint256 _amount) public {
+        _amount = _bound(_amount, 1, HOLDER_BALANCE);
+        _fundLegacyZkHolder();
+        EraDeposit memory _deposit = _depositToEra(system.bridgedToken, _amount);
+
+        // The beacon implementation at claim time determines which token the depositor receives.
+        _grantMintingPermissionThenUpgradeBeacon();
+        _recoverGovernanceZk(_deposit);
+    }
+
+    function test_AFailedZkDepositAfterTheUpgradeRequiresAValidProofAndPaysOnlyOnce() public {
+        _fundLegacyZkHolder();
+        _grantMintingPermissionThenUpgradeBeacon();
+        EraDeposit memory _deposit = _depositToEra(system.bridgedToken, HOLDER_BALANCE);
+
+        bytes32 _sibling = _deposit.proof[1];
+        _deposit.proof[1] = bytes32(uint256(_sibling) ^ 1);
+        vm.expectRevert(InvalidProof.selector);
+        _claimFailedDeposit(_deposit);
+        _assertDepositPending(_deposit);
+
+        _deposit.proof[1] = _sibling;
+        _recoverGovernanceZk(_deposit);
+
+        vm.expectRevert(abi.encodeWithSelector(DepositDoesNotExist.selector, bytes32(0), _deposit.dataHash));
+        _claimFailedDeposit(_deposit);
+    }
+
+    function test_RecoveryCanBeRetriedAfterTheBridgeReceivesMintingPermission() public {
+        _fundLegacyZkHolder();
+        _executeGeneratedBeaconUpgrade();
+        EraDeposit memory _deposit = _depositToEra(system.bridgedToken, PARTIAL_MIGRATION_AMOUNT);
+
+        // A rejected mint must undo both nullifier deletion and the vault's tracker updates.
+        vm.expectRevert(
+            _accessControlMissingRoleError(address(system.bridgedToken), system.governanceToken.MINTER_ROLE())
+        );
+        _claimFailedDeposit(_deposit);
+        _assertDepositPending(_deposit);
+
+        _executeGeneratedMinterGrant();
+        _recoverGovernanceZk(_deposit);
+    }
+
+    function test_AFailedDepositOfAnotherEraAssetRefundsItsOriginalBridgedToken() public {
+        BridgedStandardErc20V2 _otherToken = _fundLegacyNonZkHolder();
+        _grantMintingPermissionThenUpgradeBeacon();
+        EraDeposit memory _deposit = _depositToEra(_otherToken, HOLDER_BALANCE);
+
+        _recoverToDepositor(_deposit, address(_otherToken));
+
+        assertEq(_otherToken.balanceOf(holder), HOLDER_BALANCE);
+        assertEq(_otherToken.totalSupply(), _deposit.initialLegacySupply);
+        assertEq(system.governanceToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.totalSupply(), _deposit.initialGovernanceSupply);
+    }
+
     function test_FinalizingAnEraZkWithdrawalMintsGovernanceTokensThroughTheDeployedVault() public {
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _legacySupply = system.bridgedToken.totalSupply();
@@ -446,30 +525,10 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
     }
 
     function test_FinalizingAnotherEraAssetPreservesItsLegacyTokensAfterTheSharedBeaconUpgrade() public {
-        address _originToken = makeAddr("fork Era native non-ZK token");
-        bytes32 _assetId = DataEncoding.encodeNTVAssetId(deployedBridge.eraChainId, _originToken);
-        bytes memory _metadata = DataEncoding.encodeTokenData(
-            deployedBridge.eraChainId,
-            abi.encode("Other Era Token"),
-            abi.encode("OTHER"),
-            abi.encode(uint8(18))
-        );
-        address _expectedToken = deployedBridge.vault.calculateCreate2TokenAddress(
-            deployedBridge.eraChainId,
-            _originToken
-        );
-        if (deployedBridge.vault.tokenAddress(_assetId) != address(0) || _expectedToken.code.length != 0) {
-            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
-        }
-
-        // Finalize before the upgrade so the real vault deploys and registers the legacy proxy.
-        _finalizeEraWithdrawal(_assetId, _originToken, HOLDER_BALANCE, _metadata);
-        BridgedStandardErc20V2 _otherToken = BridgedStandardErc20V2(deployedBridge.vault.tokenAddress(_assetId));
-        _validateRegisteredEraToken(deployedBridge, _otherToken, _assetId, _originToken);
-        if (address(_otherToken) != _expectedToken || _otherToken.balanceOf(holder) != HOLDER_BALANCE) {
-            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
-        }
-
+        BridgedStandardErc20V2 _otherToken = _fundLegacyNonZkHolder();
+        bytes32 _assetId = _otherToken.assetId();
+        address _originToken = _otherToken.originToken();
+        bytes memory _metadata = _otherTokenMetadata();
         _grantMintingPermissionThenUpgradeBeacon();
         uint256 _governanceSupply = system.governanceToken.totalSupply();
         uint256 _governanceBalance = system.governanceToken.balanceOf(holder);
@@ -616,6 +675,20 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         assertEq(system.bridgedToken.allowance(holder, spender), HOLDER_ALLOWANCE);
     }
 
+    function _assertDepositPending(EraDeposit memory _deposit) internal view {
+        uint256 _chainId = deployedBridge.eraChainId;
+        assertEq(deployedBridge.nullifier.depositHappened(_chainId, _deposit.txHash), _deposit.dataHash);
+        assertEq(_deposit.token.balanceOf(holder), HOLDER_BALANCE - _deposit.amount);
+        assertEq(_deposit.token.totalSupply(), _deposit.initialLegacySupply - _deposit.amount);
+        assertEq(system.governanceToken.balanceOf(holder), 0);
+        assertEq(system.governanceToken.totalSupply(), _deposit.initialGovernanceSupply);
+        assertEq(_readL1TrackerBalance(_deposit.assetId), _deposit.initialL1Balance - _deposit.amount);
+        assertEq(
+            deployedBridge.tracker.chainBalance(_chainId, _deposit.assetId),
+            _deposit.initialEraBalance + _deposit.amount
+        );
+    }
+
     function _readLegacyState() internal view returns (LegacyState memory) {
         return
             LegacyState({
@@ -709,6 +782,14 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         }
     }
 
+    // A metadata word followed by the log's sibling path. The last two metadata bytes specify
+    // no settlement-layer proof and a final proof node for direct settlement on L1.
+    function _newDirectSettlementProof() internal pure returns (bytes32[] memory _proof) {
+        _proof = new bytes32[](L2_TO_L1_LOGS_MERKLE_TREE_DEPTH);
+        uint8 _version = uint8(SUPPORTED_PROOF_METADATA_VERSION);
+        _proof[0] = bytes32(abi.encodePacked(_version, uint8(_proof.length - 1), hex"0001"));
+    }
+
     // Finalizes through the real deployed nullifier, router, vault and token implementation.
     // The synthetic proof models direct L1 settlement. Only the MessageRoot inclusion query is mocked.
     function _finalizeEraWithdrawal(
@@ -720,12 +801,7 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         _messageIndex = nextWithdrawalMessageIndex;
         nextWithdrawalMessageIndex += 1;
 
-        // One metadata word plus a full path of placeholder log siblings.
-        bytes32[] memory _proof = new bytes32[](L2_TO_L1_LOGS_MERKLE_TREE_DEPTH);
-        // The last two bytes specify no settlement-layer proof and a final proof node.
-        _proof[0] = bytes32(
-            abi.encodePacked(uint8(SUPPORTED_PROOF_METADATA_VERSION), uint8(_proof.length - 1), hex"0001")
-        );
+        bytes32[] memory _proof = _newDirectSettlementProof();
         FinalizeL1DepositParams memory _params = FinalizeL1DepositParams({
             chainId: deployedBridge.eraChainId,
             l2BatchNumber: SYNTHETIC_WITHDRAWAL_BATCH_NUMBER,
@@ -784,11 +860,154 @@ abstract contract BridgedZkMigrationUpgradeTest is BridgedZkMigrationScriptTest 
         return _router.ERA_CHAIN_ID();
     }
 
-    function _fundLegacyHolderAndApproveSpender() internal {
+    function _otherTokenMetadata() internal view returns (bytes memory _metadata) {
+        _metadata = DataEncoding.encodeTokenData(
+            deployedBridge.eraChainId,
+            abi.encode("Other Era Token"),
+            abi.encode("OTHER"),
+            abi.encode(uint8(18))
+        );
+    }
+
+    function _fundLegacyNonZkHolder() internal returns (BridgedStandardErc20V2 _otherToken) {
+        address _originToken = makeAddr("fork Era native non-ZK token");
+        bytes32 _assetId = DataEncoding.encodeNTVAssetId(deployedBridge.eraChainId, _originToken);
+        address _expectedToken = deployedBridge.vault.calculateCreate2TokenAddress(
+            deployedBridge.eraChainId,
+            _originToken
+        );
+        if (deployedBridge.vault.tokenAddress(_assetId) != address(0) || _expectedToken.code.length != 0) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+        }
+
+        // Finalize before the upgrade so the real vault deploys and registers the legacy proxy.
+        _finalizeEraWithdrawal(_assetId, _originToken, HOLDER_BALANCE, _otherTokenMetadata());
+        _otherToken = BridgedStandardErc20V2(deployedBridge.vault.tokenAddress(_assetId));
+        _validateRegisteredEraToken(deployedBridge, _otherToken, _assetId, _originToken);
+        if (address(_otherToken) != _expectedToken || _otherToken.balanceOf(holder) != HOLDER_BALANCE) {
+            revert BridgedZkMigrationUpgradeTest__UnexpectedWithdrawalSetup();
+        }
+    }
+
+    function _fundLegacyZkHolder() internal {
         // Fund through the production withdrawal path so supply and tracker accounting stay aligned.
         _finalizeEraWithdrawal(deployedBridge.zkAssetId, system.bridgedToken.originToken(), HOLDER_BALANCE, "");
+    }
+
+    function _fundLegacyHolderAndApproveSpender() internal {
+        _fundLegacyZkHolder();
         vm.prank(holder);
         system.bridgedToken.approve(spender, HOLDER_ALLOWANCE);
+    }
+
+    function _depositToEra(BridgedStandardErc20V2 _token, uint256 _amount) internal returns (EraDeposit memory _sent) {
+        uint256 _chainId = deployedBridge.eraChainId;
+        _sent.token = _token;
+        _sent.assetId = _token.assetId();
+        _sent.amount = _amount;
+        _sent.initialLegacySupply = _token.totalSupply();
+        _sent.initialGovernanceSupply = system.governanceToken.totalSupply();
+        _sent.initialL1Balance = _readL1TrackerBalance(_sent.assetId);
+        _sent.initialEraBalance = deployedBridge.tracker.chainBalance(_chainId, _sent.assetId);
+        _sent.assetData = DataEncoding.encodeBridgeBurnData(_amount, makeAddr("Era recipient"), address(_token));
+        _sent.dataHash = DataEncoding.encodeTxDataHash({
+            _encodingVersion: NEW_ENCODING_VERSION,
+            _originalCaller: holder,
+            _assetId: _sent.assetId,
+            _nativeTokenVault: address(deployedBridge.vault),
+            _transferData: _sent.assetData
+        });
+
+        IL1Bridgehub _bridgehub = deployedBridge.bridgehub;
+        uint256 _fee = _bridgehub.l2TransactionBaseCost({
+            _chainId: _chainId,
+            _gasPrice: tx.gasprice,
+            _l2GasLimit: WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
+            _l2GasPerPubdataByteLimit: REQUIRED_L2_GAS_PRICE_PER_PUBDATA
+        });
+        L2TransactionRequestTwoBridgesOuter memory _request = L2TransactionRequestTwoBridgesOuter({
+            chainId: _chainId,
+            mintValue: _fee,
+            l2Value: 0,
+            l2GasLimit: WITHDRAWAL_TEST_RETURN_L2_GAS_LIMIT,
+            l2GasPerPubdataByteLimit: REQUIRED_L2_GAS_PRICE_PER_PUBDATA,
+            refundRecipient: makeAddr("Era gas refund recipient"),
+            secondBridgeAddress: address(deployedBridge.router),
+            secondBridgeValue: 0,
+            secondBridgeCalldata: DataEncoding.encodeAssetRouterBridgehubDepositData(_sent.assetId, _sent.assetData)
+        });
+        vm.deal(holder, _fee);
+        vm.expectEmit(address(_token));
+        emit IBridgedStandardToken.BridgeBurn(holder, _amount);
+        vm.prank(holder);
+        _sent.txHash = _bridgehub.requestL2TransactionTwoBridges{value: _fee}(_request);
+        _assertDepositPending(_sent);
+        (_sent.batchNumber, _sent.proof) = _publishFailureBatch(_sent.txHash);
+    }
+
+    // Simulate the chain submitting a batch with the failure log at index zero. The deployed
+    // MessageRoot verifies the proof during recovery, including the actual Bridgehub transaction hash.
+    function _publishFailureBatch(bytes32 _txHash) internal returns (uint256 _batchNumber, bytes32[] memory _proof) {
+        uint256 _chainId = deployedBridge.eraChainId;
+        L1MessageRoot _messageRoot = L1MessageRoot(address(deployedBridge.messageRoot));
+        _batchNumber = _messageRoot.currentChainBatchNumber(_chainId) + 1;
+        bytes32 _root = MessageHashing.getLeafHashFromLog(
+            MessageHashing.getL2LogFromL1ToL2Transaction({
+                _l2TxNumberInBatch: WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH,
+                _l2TxHash: _txHash,
+                _status: TxStatus.Failure
+            })
+        );
+        _proof = _newDirectSettlementProof();
+        bytes32 _sibling = L2_L1_LOGS_TREE_DEFAULT_LEAF_HASH;
+        for (uint256 _i = 1; _i < _proof.length; _i += 1) {
+            _proof[_i] = _sibling;
+            _root = keccak256(abi.encodePacked(_root, _sibling));
+            _sibling = keccak256(abi.encodePacked(_sibling, _sibling));
+        }
+        vm.prank(deployedBridge.bridgehub.getZKChain(_chainId));
+        _messageRoot.addChainBatchRoot(_chainId, _batchNumber, _root);
+    }
+
+    function _claimFailedDeposit(EraDeposit memory _deposit) internal {
+        L1AssetRouter _router = deployedBridge.router;
+        // Anyone can submit the claim. The token refund belongs to the original L1 depositor.
+        vm.prank(makeAddr("deposit recovery relayer"));
+        _router.bridgeRecoverFailedTransfer({
+            _chainId: deployedBridge.eraChainId,
+            _depositSender: holder,
+            _assetId: _deposit.assetId,
+            _assetData: _deposit.assetData,
+            _l2TxHash: _deposit.txHash,
+            _l2BatchNumber: _deposit.batchNumber,
+            _l2MessageIndex: 0,
+            _l2TxNumberInBatch: WITHDRAWAL_TEST_SYNTHETIC_TX_NUMBER_IN_BATCH,
+            _merkleProof: _deposit.proof
+        });
+    }
+
+    function _recoverToDepositor(EraDeposit memory _deposit, address _refundToken) internal {
+        uint256 _chainId = deployedBridge.eraChainId;
+        vm.expectEmit(_refundToken);
+        emit IERC20.Transfer(address(0), holder, _deposit.amount);
+        vm.expectEmit(address(_deposit.token));
+        emit IBridgedStandardToken.BridgeMint(holder, _deposit.amount);
+        vm.expectEmit(address(deployedBridge.router));
+        emit IL1AssetRouter.ClaimedFailedDepositAssetRouter(_chainId, _deposit.assetId, _deposit.assetData);
+        _claimFailedDeposit(_deposit);
+
+        assertEq(deployedBridge.nullifier.depositHappened(_chainId, _deposit.txHash), bytes32(0));
+        assertEq(_readL1TrackerBalance(_deposit.assetId), _deposit.initialL1Balance);
+        assertEq(deployedBridge.tracker.chainBalance(_chainId, _deposit.assetId), _deposit.initialEraBalance);
+    }
+
+    function _recoverGovernanceZk(EraDeposit memory _deposit) internal {
+        _recoverToDepositor(_deposit, address(system.governanceToken));
+
+        assertEq(system.bridgedToken.balanceOf(holder), HOLDER_BALANCE - _deposit.amount);
+        assertEq(system.bridgedToken.totalSupply(), _deposit.initialLegacySupply - _deposit.amount);
+        assertEq(system.governanceToken.balanceOf(holder), _deposit.amount);
+        assertEq(system.governanceToken.totalSupply(), _deposit.initialGovernanceSupply + _deposit.amount);
     }
 
     function _migrateLegacyBalance(uint256 _amount) internal {
